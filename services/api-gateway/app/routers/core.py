@@ -61,3 +61,9 @@ async def alerts_root_proxy(request: Request) -> Response:
 async def audit_root_proxy(request: Request) -> Response:
     url = f"{settings.core_service_url}/api/v1/audit"
     return await proxy_request(request, url)
+
+
+@router.api_route("/api/v1/audit/{path:path}", methods=["GET", "POST"])
+async def audit_path_proxy(path: str, request: Request) -> Response:
+    url = f"{settings.core_service_url}/api/v1/audit/{path}"
+    return await proxy_request(request, url)

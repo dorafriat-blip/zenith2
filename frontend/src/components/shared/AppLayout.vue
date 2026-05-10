@@ -56,6 +56,14 @@
             <svg class="ni" viewBox="0 0 20 20" fill="none"><rect x="4" y="9" width="12" height="9" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M7 9V6a3 3 0 016 0v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
             RBAC
           </router-link>
+          <router-link to="/secrets" class="nav-item" active-class="is-active">
+            <svg class="ni" viewBox="0 0 20 20" fill="none"><rect x="4" y="9" width="12" height="9" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M7 9V6.5a3 3 0 016 0V9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="13.5" r="1.2" fill="currentColor"/></svg>
+            Secrets Vault
+          </router-link>
+          <router-link to="/directory" class="nav-item" active-class="is-active">
+            <svg class="ni" viewBox="0 0 20 20" fill="none"><circle cx="8" cy="7" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M2 17c0-3.314 2.686-6 6-6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M14 11v6M11 14h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            Active Directory
+          </router-link>
           <router-link to="/system" class="nav-item" active-class="is-active">
             <svg class="ni" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.5"/><path d="M10 2v1.5M10 16.5V18M2 10h1.5M16.5 10H18M4.22 4.22l1.06 1.06M14.72 14.72l1.06 1.06M4.22 15.78l1.06-1.06M14.72 5.28l1.06-1.06" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
             System
@@ -114,7 +122,7 @@ const adapterStore = useAdaptersStore()
 const TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard', '/inventory': 'Inventory', '/adapters': 'Adapters',
   '/graph': 'Dependency Graph', '/terminal': 'SSH Terminal', '/workflows': 'Workflows',
-  '/backup': 'Backup', '/metrics': 'Metrics', '/rbac': 'RBAC', '/system': 'System',
+  '/backup': 'Backup', '/metrics': 'Metrics', '/rbac': 'RBAC', '/secrets': 'Secrets Vault', '/directory': 'Active Directory', '/system': 'System',
 }
 const pageTitle = computed(() => TITLES[route.path] || '')
 const initial = computed(() => (authStore.username || 'A').charAt(0).toUpperCase())

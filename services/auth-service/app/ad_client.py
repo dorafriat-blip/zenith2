@@ -20,13 +20,27 @@ class ADUser:
 
 
 class ADClient:
-    def __init__(self) -> None:
-        self._server_url = os.environ["AD_SERVER"]
-        self._base_dn = os.environ["AD_BASE_DN"]
-        self._bind_user = os.environ["AD_BIND_USER"]
-        self._bind_password = os.environ["AD_BIND_PASSWORD"]
+    def __init__(
+        self,
+        server: str | None = None,
+        base_dn: str | None = None,
+        bind_user: str | None = None,
+        bind_password: str | None = None,
+    ) -> None:
+        self._server_url = server or os.environ["AD_SERVER"]
+        self._base_dn = base_dn or os.environ["AD_BASE_DN"]
+        self._bind_user = bind_user or os.environ["AD_BIND_USER"]
+        self._bind_password = bind_password or os.environ["AD_BIND_PASSWORD"]
         self._user_search_base = os.environ.get("AD_USER_SEARCH_BASE", self._base_dn)
         self._group_search_base = os.environ.get("AD_GROUP_SEARCH_BASE", self._base_dn)
+
+    def test_connection(self) -> bool:
+        try:
+            server = Server(self._server_url, get_info=None)
+            with Connection(server, self._bind_user, self._bind_password, auto_bind=True):
+                return True
+        except LDAPException:
+            return False
 
     def authenticate(self, username: str, password: str) -> ADUser | None:
         try:

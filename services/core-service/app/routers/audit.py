@@ -1,13 +1,41 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
 from ..models.audit import AuditLog
+from ..services import audit_service
 
 router = APIRouter(prefix="/audit", tags=["audit"])
+
+
+class AuditWriteRequest(BaseModel):
+    actor_id: str | None = None
+    actor_type: str = "user"
+    action: str
+    resource_type: str
+    resource_id: str | None = None
+    outcome: str = "success"
+    details: dict = {}
+    ip_address: str | None = None
+
+
+@router.post("/internal", status_code=204, include_in_schema=False)
+async def write_audit(req: AuditWriteRequest, db: AsyncSession = Depends(get_db)) -> None:
+    await audit_service.write(
+        db,
+        actor_id=req.actor_id,
+        actor_type=req.actor_type,
+        action=req.action,
+        resource_type=req.resource_type,
+        resource_id=req.resource_id,
+        outcome=req.outcome,
+        details=req.details,
+        ip_address=req.ip_address,
+    )
 
 
 def _row(a: AuditLog) -> dict:

@@ -60,89 +60,6 @@
         </div>
       </div>
 
-      <!-- Secrets Management -->
-      <div class="section-header">Secrets Vault</div>
-      <div class="info-card" style="margin-bottom:20px">
-        <div class="secrets-header">
-          <div class="secrets-info">
-            <svg viewBox="0 0 16 16" fill="none" style="width:14px;height:14px;flex-shrink:0"><rect x="4" y="7" width="8" height="7" rx="1" stroke="#049fd4" stroke-width="1.2"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" stroke="#049fd4" stroke-width="1.2" stroke-linecap="round"/></svg>
-            Values encrypted with AES-256-GCM. Names visible for reference only.
-          </div>
-          <div style="display:flex;gap:8px">
-            <button class="btn btn-secondary btn-sm" @click="loadSecrets">
-              <svg viewBox="0 0 20 20" fill="none" class="btn-icon"><path d="M4 10a6 6 0 1 0 6-6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4 6v4h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Refresh
-            </button>
-            <button class="btn btn-primary btn-sm" @click="showAddSecret=true">
-              <svg viewBox="0 0 16 16" fill="none" class="btn-icon" style="width:12px;height:12px"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-              Add Secret
-            </button>
-          </div>
-        </div>
-        <div v-if="secretsLoading" class="secrets-loading">Loading…</div>
-        <div v-else-if="!secrets.length" class="secrets-empty">No secrets stored</div>
-        <table v-else class="secrets-table">
-          <thead><tr><th>Name (Path)</th><th>ID</th><th></th></tr></thead>
-          <tbody>
-            <tr v-for="s in secrets" :key="s.id">
-              <td class="secret-name"><svg viewBox="0 0 16 16" fill="none" style="width:12px;height:12px;margin-right:6px;vertical-align:middle;color:#6b7a8f"><path d="M8 2a2.5 2.5 0 012.5 2.5V7h-5V4.5A2.5 2.5 0 018 2z" stroke="currentColor" stroke-width="1.2"/><rect x="3.5" y="7" width="9" height="7" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>{{ s.name }}</td>
-              <td class="secret-id mono">{{ s.id.slice(0, 8) }}…</td>
-              <td class="secret-actions">
-                <button class="btn-danger-sm" @click="confirmDeleteSecret(s)" title="Delete secret">
-                  <svg viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V2.5a.5.5 0 01.5-.5h3a.5.5 0 01.5.5V4M6.5 7v5M9.5 7v5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M4 4l.5 9h7l.5-9" stroke="currentColor" stroke-width="1.2"/></svg>
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Delete secret confirm modal -->
-      <div v-if="deletingSecret" class="modal-backdrop" @click.self="deletingSecret=null">
-        <div class="modal-sm">
-          <div class="modal-title">Delete Secret</div>
-          <p class="modal-body">Delete <strong>{{ deletingSecret.name }}</strong>? Any adapters using this secret ref will lose credentials.</p>
-          <div class="modal-footer">
-            <button class="btn btn-secondary btn-sm" @click="deletingSecret=null">Cancel</button>
-            <button class="btn btn-danger btn-sm" :disabled="deleteInProgress" @click="doDeleteSecret">{{ deleteInProgress ? 'Deleting…' : 'Delete' }}</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Add Secret Modal -->
-      <div v-if="showAddSecret" class="modal-backdrop" @click.self="showAddSecret=false">
-        <div class="modal-sm" style="max-width:480px">
-          <div class="modal-title">Add Secret</div>
-          <div class="add-secret-form">
-            <div class="form-group">
-              <label class="form-label">Name / Path</label>
-              <input v-model="newSecret.name" class="form-input" placeholder="ssh/prod-server" />
-              <div class="form-hint">Use path format: <code>ssh/hostname</code>, <code>creds/service-name</code></div>
-            </div>
-            <div class="form-group">
-              <label class="form-label">Value</label>
-              <textarea v-model="newSecret.value" class="form-input form-textarea" :placeholder="newSecret.valueType === 'sshkey' ? '-----BEGIN OPENSSH PRIVATE KEY-----\n...' : 'secret value'" rows="5"></textarea>
-            </div>
-            <div class="form-group">
-              <label class="form-label">Type hint</label>
-              <div class="type-btns">
-                <button :class="['type-btn', newSecret.valueType==='password' && 'active']" @click="newSecret.valueType='password'">Password</button>
-                <button :class="['type-btn', newSecret.valueType==='sshkey' && 'active']" @click="newSecret.valueType='sshkey'">SSH Private Key</button>
-                <button :class="['type-btn', newSecret.valueType==='token' && 'active']" @click="newSecret.valueType='token'">API Token</button>
-              </div>
-            </div>
-            <div v-if="newSecret.valueType === 'sshkey'" class="secret-hint">
-              <svg viewBox="0 0 16 16" fill="none" style="width:13px;height:13px;flex-shrink:0"><circle cx="8" cy="8" r="6" stroke="#049fd4" stroke-width="1.2"/><path d="M8 7v4" stroke="#049fd4" stroke-width="1.2" stroke-linecap="round"/><circle cx="8" cy="5.5" r="0.7" fill="#049fd4"/></svg>
-              SSH Terminal auto-detects keys — paste the full private key including headers. Reference this secret in Terminal → Vault Secret auth mode.
-            </div>
-          </div>
-          <div class="modal-footer" style="margin-top:16px">
-            <button class="btn btn-secondary btn-sm" @click="showAddSecret=false; newSecret={name:'',value:'',valueType:'password'}">Cancel</button>
-            <button class="btn btn-primary btn-sm" :disabled="!newSecret.name||!newSecret.value||addingSecret" @click="doAddSecret">{{ addingSecret ? 'Saving…' : 'Save Secret' }}</button>
-          </div>
-        </div>
-      </div>
-
       <!-- Upgrade Management -->
       <div class="section-header">Upgrade Management</div>
       <div class="upgrade-card">
@@ -251,55 +168,7 @@ async function loadAll() {
   } catch { }
 }
 
-onMounted(() => { loadAll(); loadSecrets() })
-
-// ── Secrets Management ────────────────────────────────────────────────────────
-
-interface SecretMeta { id: string; name: string }
-
-const secrets = ref<SecretMeta[]>([])
-const secretsLoading = ref(false)
-const deletingSecret = ref<SecretMeta | null>(null)
-const deleteInProgress = ref(false)
-
-const showAddSecret = ref(false)
-const addingSecret = ref(false)
-const newSecret = ref({ name: '', value: '', valueType: 'password' as 'password' | 'sshkey' | 'token' })
-
-async function loadSecrets() {
-  secretsLoading.value = true
-  try {
-    secrets.value = (await axios.get('/api/v1/secrets')).data
-  } catch { secrets.value = [] }
-  finally { secretsLoading.value = false }
-}
-
-async function doAddSecret() {
-  if (!newSecret.value.name || !newSecret.value.value) return
-  addingSecret.value = true
-  try {
-    await axios.post('/api/v1/secrets', { name: newSecret.value.name, value: newSecret.value.value })
-    await loadSecrets()
-    showAddSecret.value = false
-    newSecret.value = { name: '', value: '', valueType: 'password' }
-  } catch (e: any) {
-    alert(e.response?.data?.detail || 'Failed to save secret')
-  } finally { addingSecret.value = false }
-}
-
-function confirmDeleteSecret(s: SecretMeta) { deletingSecret.value = s }
-
-async function doDeleteSecret() {
-  if (!deletingSecret.value) return
-  deleteInProgress.value = true
-  try {
-    await axios.delete(`/api/v1/secrets/${deletingSecret.value.name}`)
-    secrets.value = secrets.value.filter(s => s.id !== deletingSecret.value!.id)
-    deletingSecret.value = null
-  } catch (e: any) {
-    alert(e.response?.data?.detail || 'Delete failed')
-  } finally { deleteInProgress.value = false }
-}
+onMounted(loadAll)
 
 // ── Upgrade Management ────────────────────────────────────────────────────────
 

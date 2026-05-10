@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from .jwt_manager import issue_token, verify_token
 from .database import engine, SessionLocal
-from .models import Base, RBACPolicy, User
+from .models import Base, RBACPolicy, User, ADConfig
 
 logger = structlog.get_logger()
 
@@ -188,3 +188,112 @@ ACTIONS = ["read", "write", "execute", "ssh_connect", "backup_restore", "admin"]
 @app.get("/auth/rbac/meta")
 async def rbac_meta() -> dict:
     return {"resource_types": RESOURCE_TYPES, "actions": ACTIONS, "scope_types": ["global", "adapter", "cluster", "resource"]}
+
+
+# ── Active Directory Configuration ────────────────────────────────────────────
+
+import base64
+from datetime import timezone
+
+
+class ADConfigUpdate(BaseModel):
+    server: str
+    base_dn: str
+    bind_user: str
+    bind_password: str | None = None
+    user_search_base: str | None = None
+    group_search_base: str | None = None
+    use_tls: bool = True
+
+
+def _encode_pass(p: str) -> str:
+    return base64.b64encode(p.encode()).decode()
+
+def _decode_pass(enc: str) -> str:
+    try: return base64.b64decode(enc.encode()).decode()
+    except Exception: return ""
+
+
+@app.get("/auth/config/ad")
+async def get_ad_config(db: AsyncSession = Depends(get_db)) -> dict:
+    result = await db.execute(select(ADConfig).where(ADConfig.id == 1))
+    cfg = result.scalar_one_or_none()
+    if not cfg:
+        # Return env-var defaults (mask password)
+        return {
+            "configured": False,
+            "server": os.environ.get("AD_SERVER", ""),
+            "base_dn": os.environ.get("AD_BASE_DN", ""),
+            "bind_user": os.environ.get("AD_BIND_USER", ""),
+            "bind_password": "●●●●●●●●" if os.environ.get("AD_BIND_PASSWORD") else "",
+            "user_search_base": os.environ.get("AD_USER_SEARCH_BASE", ""),
+            "group_search_base": os.environ.get("AD_GROUP_SEARCH_BASE", ""),
+            "use_tls": True,
+            "dev_mode": DEV_MODE,
+        }
+    return {
+        "configured": True,
+        "server": cfg.server,
+        "base_dn": cfg.base_dn,
+        "bind_user": cfg.bind_user,
+        "bind_password": "●●●●●●●●",
+        "user_search_base": cfg.user_search_base or "",
+        "group_search_base": cfg.group_search_base or "",
+        "use_tls": cfg.use_tls,
+        "dev_mode": DEV_MODE,
+        "updated_at": cfg.updated_at.isoformat() if cfg.updated_at else None,
+    }
+
+
+@app.put("/auth/config/ad")
+async def update_ad_config(body: ADConfigUpdate, db: AsyncSession = Depends(get_db)) -> dict:
+    result = await db.execute(select(ADConfig).where(ADConfig.id == 1))
+    cfg = result.scalar_one_or_none()
+
+    if cfg is None:
+        if not body.bind_password:
+            raise HTTPException(400, "bind_password required for initial configuration")
+        cfg = ADConfig(
+            id=1,
+            server=body.server,
+            base_dn=body.base_dn,
+            bind_user=body.bind_user,
+            bind_password_enc=_encode_pass(body.bind_password),
+            user_search_base=body.user_search_base,
+            group_search_base=body.group_search_base,
+            use_tls=body.use_tls,
+            updated_at=__import__("datetime").datetime.now(timezone.utc),
+        )
+        db.add(cfg)
+    else:
+        cfg.server = body.server
+        cfg.base_dn = body.base_dn
+        cfg.bind_user = body.bind_user
+        if body.bind_password:
+            cfg.bind_password_enc = _encode_pass(body.bind_password)
+        cfg.user_search_base = body.user_search_base
+        cfg.group_search_base = body.group_search_base
+        cfg.use_tls = body.use_tls
+        cfg.updated_at = __import__("datetime").datetime.now(timezone.utc)
+
+    await db.commit()
+    logger.info("auth.ad_config_updated", server=body.server)
+    return {"ok": True, "message": "AD configuration saved. Restart auth-service to apply changes."}
+
+
+@app.post("/auth/config/ad/test")
+async def test_ad_connection(body: ADConfigUpdate, db: AsyncSession = Depends(get_db)) -> dict:
+    if DEV_MODE:
+        return {"ok": True, "message": "DEV MODE — AD test bypassed"}
+    try:
+        from .ad_client import ADClient
+        test_client = ADClient(
+            server=body.server,
+            base_dn=body.base_dn,
+            bind_user=body.bind_user,
+            bind_password=body.bind_password or "",
+        )
+        ok = test_client.test_connection()
+        return {"ok": ok, "message": "Connection successful" if ok else "Connection failed"}
+    except Exception as exc:
+        return {"ok": False, "message": str(exc)}
