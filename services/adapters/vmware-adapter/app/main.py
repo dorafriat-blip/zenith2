@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+
+import httpx
+import structlog
+import uvicorn
+
+from .vmware_adapter import VMwareAdapter
+
+logger = structlog.get_logger()
+
+ADAPTER_ID = os.environ["ADAPTER_ID"]
+NATS_URL = os.environ.get("NATS_URL", "nats://nats:4222")
+NATS_PASSWORD = os.environ.get("NATS_PASSWORD")
+VAULT_SERVICE_URL = os.environ.get("VAULT_SERVICE_URL", "http://vault-service:8003")
+CORE_SERVICE_URL = os.environ.get("CORE_SERVICE_URL", "http://core-service:8001")
+PORT = int(os.environ.get("PORT", "8081"))
+METRICS_PORT = int(os.environ.get("METRICS_PORT", "9091"))
+
+_adapter: VMwareAdapter | None = None
+
+
+async def _load_credentials() -> tuple[str, int, str, str]:
+    import json as _json
+    host = os.environ.get("VCENTER_HOST", "")
+    port = int(os.environ.get("VCENTER_PORT", "443"))
+    username = os.environ.get("VCENTER_USERNAME", "")
+    password = os.environ.get("VCENTER_PASSWORD", "")
+    secret_ref = os.environ.get("VCENTER_SECRET_REF", "")
+
+    if secret_ref:
+        try:
+            async with httpx.AsyncClient(base_url=VAULT_SERVICE_URL, timeout=10.0) as client:
+                resp = await client.get(f"/secrets/{secret_ref}/value")
+                if resp.status_code == 200:
+                    creds = _json.loads(resp.json()["value"])
+                    host = creds.get("host", host)
+                    port = int(creds.get("port", port))
+                    username = creds.get("username", username)
+                    password = creds.get("password", password)
+                else:
+                    logger.warning("vmware.vault_fetch_failed", status=resp.status_code, ref=secret_ref)
+        except Exception as exc:
+            logger.warning("vmware.vault_fetch_failed", error=str(exc))
+
+    if not host:
+        raise RuntimeError("VCENTER_HOST is required (set env var or store credentials in vault via VCENTER_SECRET_REF)")
+    if not username or not password:
+        raise RuntimeError("VCENTER_USERNAME and VCENTER_PASSWORD are required")
+
+    return host, port, username, password
+
+
+@asynccontextmanager
+async def lifespan(app):
+    global _adapter
+    host, port, username, password = await _load_credentials()
+
+    _adapter = VMwareAdapter(
+        adapter_id=ADAPTER_ID,
+        host=host,
+        port=port,
+        username=username,
+        password=password,
+        nats_url=NATS_URL,
+        nats_password=NATS_PASSWORD,
+    )
+
+    # Register with core-service
+    try:
+        async with httpx.AsyncClient(base_url=CORE_SERVICE_URL, timeout=10.0) as client:
+            await client.post("/api/v1/adapters", json={
+                "id": ADAPTER_ID,
+                "name": _adapter.name,
+                "type": "vmware",
+                "container_name": f"vmware-adapter",
+                "endpoint": f"http://vmware-adapter:{PORT}",
+                "metrics_endpoint": f"http://vmware-adapter:{PORT}/metrics",
+            })
+    except Exception as exc:
+        logger.warning("vmware.register_failed", error=str(exc))
+
+    await _adapter.startup()
+    logger.info("vmware_adapter.ready", adapter_id=ADAPTER_ID)
+
+    # Mount adapter FastAPI app
+    adapter_app = _adapter.create_app()
+    app.mount("/", adapter_app)
+
+    yield
+
+    await _adapter.shutdown()
+
+
+from fastapi import FastAPI
+app = FastAPI(title="Zenith VMware Adapter", lifespan=lifespan, docs_url=None)
+
+
+if __name__ == "__main__":
+    uvicorn.run("app.main:app", host="0.0.0.0", port=PORT, reload=False)

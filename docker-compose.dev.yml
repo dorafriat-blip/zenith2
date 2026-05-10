@@ -1,0 +1,74 @@
+version: "3.9"
+
+# Dev overrides — port offset to avoid project-sparta conflicts
+
+services:
+
+  nginx:
+    profiles:
+      - prod-only
+
+  grafana:
+    profiles:
+      - prod-only
+
+  postgres:
+    ports:
+      - "15432:5432"
+
+  redis:
+    ports:
+      - "16379:6379"
+
+  nats:
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+
+  victoria-metrics:
+    ports:
+      - "8428:8428"
+
+  auth-service:
+    environment:
+      DEV_MODE: "true"
+      DEV_ADMIN_USERNAME: "admin"
+      DEV_ADMIN_PASSWORD: "admin"
+    ports:
+      - "9002:8002"
+
+  vault-service:
+    ports:
+      - "9003:8003"
+
+  core-service:
+    ports:
+      - "9001:8001"
+    environment:
+      GRAPH_SERVICE_URL: "http://graph-service:8004"
+
+  graph-service:
+    ports:
+      - "9004:8004"
+
+  metrics-service:
+    ports:
+      - "9005:8005"
+
+  terminal-service:
+    ports:
+      - "9006:8006"
+
+  orchestration-service:
+    ports:
+      - "9007:8007"
+
+  upgrade-service:
+    ports:
+      - "9008:8008"
+
+  api-gateway:
+    ports:
+      - "9010:8000"
+    environment:
+      DEV_MODE: "true"

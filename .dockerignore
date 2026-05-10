@@ -1,0 +1,15 @@
+.env
+.git
+.gitignore
+certs/*.key
+certs/*.pem
+vault-keys/
+frontend/node_modules/
+frontend/dist/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.ruff_cache/
+*.tar.gz
+dist/
+packaging/bundle/*.tar

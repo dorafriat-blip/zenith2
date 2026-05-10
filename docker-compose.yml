@@ -1,0 +1,555 @@
+version: "3.9"
+
+networks:
+  zenith-internal:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  postgres-data:
+  redis-data:
+  victoria-metrics-data:
+  nats-data:
+  grafana-data:
+  vault-keys:
+  upgrade-bundles:
+
+x-common: &common
+  restart: unless-stopped
+  networks:
+    - zenith-internal
+  logging:
+    driver: "json-file"
+    options:
+      max-size: "100m"
+      max-file: "5"
+
+x-mtls: &mtls
+  volumes:
+    - ./certs:/certs:ro
+
+x-hardened: &hardened
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-service-limits: &service-limits
+  deploy:
+    resources:
+      limits:
+        memory: 512M
+      reservations:
+        memory: 128M
+
+services:
+
+  # ── Infrastructure ────────────────────────────────────────────────────────────
+
+  postgres:
+    <<: *common
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-zenith}
+      POSTGRES_USER: ${POSTGRES_USER:-zenith}
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zenith}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    <<: *common
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  nats:
+    <<: *common
+    image: nats:2.10-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222", "-p", "4222"]
+    volumes:
+      - nats-data:/data
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  victoria-metrics:
+    <<: *common
+    image: victoriametrics/victoria-metrics:v1.99.0
+    command:
+      - "--storageDataPath=/storage"
+      - "--retentionPeriod=90d"
+      - "--httpListenAddr=:8428"
+      - "--search.maxQueryDuration=60s"
+    volumes:
+      - victoria-metrics-data:/storage
+
+  grafana:
+    <<: *common
+    image: grafana/grafana:10.4.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-changeme}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_INSTALL_PLUGINS: ""
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+  nginx:
+    <<: [*common, *mtls]
+    image: nginx:1.25-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/certs:ro
+    depends_on:
+      - api-gateway
+
+  # ── Platform Services ─────────────────────────────────────────────────────────
+
+  auth-service:
+    <<: [*common, *mtls, *hardened, *service-limits]
+    build:
+      context: ./services/auth-service
+      dockerfile: Dockerfile
+    image: zenith/auth-service:${VERSION:-latest}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenith}:${PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenith}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      AD_SERVER: ${AD_SERVER:-ldaps://dc01.corp.local:636}
+      AD_BASE_DN: ${AD_BASE_DN:-DC=corp,DC=local}
+      AD_BIND_USER: ${AD_BIND_USER}
+      AD_BIND_PASSWORD: ${AD_BIND_PASSWORD}
+      AD_USER_SEARCH_BASE: ${AD_USER_SEARCH_BASE}
+      AD_GROUP_SEARCH_BASE: ${AD_GROUP_SEARCH_BASE}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_EXPIRY_MINUTES: ${JWT_EXPIRY_MINUTES:-60}
+      DEV_MODE: ${DEV_MODE:-false}
+      DEV_ADMIN_USERNAME: ${DEV_ADMIN_USERNAME:-admin}
+      DEV_ADMIN_PASSWORD: ${DEV_ADMIN_PASSWORD:-admin}
+      SERVICE_CERT: /certs/auth-service.crt
+      SERVICE_KEY: /certs/auth-service.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  vault-service:
+    <<: [*common, *mtls, *hardened, *service-limits]
+    build:
+      context: ./services/vault-service
+      dockerfile: Dockerfile
+    image: zenith/vault-service:${VERSION:-latest}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenith}:${PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenith}
+      MASTER_KEY_PATH: /vault-keys/master.key
+      SERVICE_CERT: /certs/vault-service.crt
+      SERVICE_KEY: /certs/vault-service.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8003"
+    volumes:
+      - vault-keys:/vault-keys
+      - ./certs:/certs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  core-service:
+    <<: [*common, *mtls, *hardened, *service-limits]
+    build:
+      context: .
+      dockerfile: services/core-service/Dockerfile
+    image: zenith/core-service:${VERSION:-latest}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenith}:${PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenith}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      AUTH_SERVICE_URL: http://auth-service:8002
+      VAULT_SERVICE_URL: http://vault-service:8003
+      SERVICE_CERT: /certs/core-service.crt
+      SERVICE_KEY: /certs/core-service.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8001"
+      ZENITH_VERSION: ${VERSION:-0.1.0}
+      ZENITH_NETWORK: project-zenith2_zenith-internal
+      NATS_URL_FOR_ADAPTERS: nats://nats:4222
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./certs:/certs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  graph-service:
+    <<: [*common, *mtls, *hardened, *service-limits]
+    build:
+      context: .
+      dockerfile: services/graph-service/Dockerfile
+    image: zenith/graph-service:${VERSION:-latest}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenith}:${PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenith}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/2
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      CORE_SERVICE_URL: http://core-service:8001
+      SERVICE_CERT: /certs/graph-service.crt
+      SERVICE_KEY: /certs/graph-service.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8004"
+    depends_on:
+      core-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  metrics-service:
+    <<: [*common, *mtls, *hardened, *service-limits]
+    build:
+      context: ./services/metrics-service
+      dockerfile: Dockerfile
+    image: zenith/metrics-service:${VERSION:-latest}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenith}:${PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenith}
+      VICTORIA_METRICS_URL: http://victoria-metrics:8428
+      CORE_SERVICE_URL: http://core-service:8001
+      SERVICE_CERT: /certs/metrics-service.crt
+      SERVICE_KEY: /certs/metrics-service.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8005"
+    depends_on:
+      core-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  terminal-service:
+    <<: [*common, *mtls, *hardened, *service-limits]
+    build:
+      context: ./services/terminal-service
+      dockerfile: Dockerfile
+    image: zenith/terminal-service:${VERSION:-latest}
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/3
+      VAULT_SERVICE_URL: http://vault-service:8003
+      AUTH_SERVICE_URL: http://auth-service:8002
+      SERVICE_CERT: /certs/terminal-service.crt
+      SERVICE_KEY: /certs/terminal-service.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8006"
+    depends_on:
+      vault-service:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8006/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  orchestration-service:
+    <<: [*common, *mtls, *hardened, *service-limits]
+    build:
+      context: ./services/orchestration-service
+      dockerfile: Dockerfile
+    image: zenith/orchestration-service:${VERSION:-latest}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenith}:${PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenith}
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      VAULT_SERVICE_URL: http://vault-service:8003
+      AUTH_SERVICE_URL: http://auth-service:8002
+      SERVICE_CERT: /certs/orchestration-service.crt
+      SERVICE_KEY: /certs/orchestration-service.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8007"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./certs:/certs:ro
+    depends_on:
+      vault-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8007/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  upgrade-service:
+    <<: [*common, *mtls, *hardened, *service-limits]
+    build:
+      context: ./services/upgrade-service
+      dockerfile: Dockerfile
+    image: zenith/upgrade-service:${VERSION:-latest}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenith}:${PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenith}
+      BUNDLE_SIGNING_PUBLIC_KEY: /certs/bundle-signing.pub
+      SERVICE_CERT: /certs/upgrade-service.crt
+      SERVICE_KEY: /certs/upgrade-service.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8008"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - upgrade-bundles:/bundles
+      - ./certs:/certs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8008/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  api-gateway:
+    <<: [*common, *mtls, *hardened, *service-limits]
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    image: zenith/api-gateway:${VERSION:-latest}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenith}:${PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenith}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/4
+      AUTH_SERVICE_URL: http://auth-service:8002
+      CORE_SERVICE_URL: http://core-service:8001
+      GRAPH_SERVICE_URL: http://graph-service:8004
+      METRICS_SERVICE_URL: http://metrics-service:8005
+      TERMINAL_SERVICE_URL: http://terminal-service:8006
+      ORCHESTRATION_SERVICE_URL: http://orchestration-service:8007
+      UPGRADE_SERVICE_URL: http://upgrade-service:8008
+      VAULT_SERVICE_URL: http://vault-service:8003
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      SERVICE_CERT: /certs/api-gateway.crt
+      SERVICE_KEY: /certs/api-gateway.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8000"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      core-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ── Adapters (started with --profile adapters) ────────────────────────────────
+
+  vmware-adapter:
+    <<: [*common, *mtls]
+    build:
+      context: .
+      dockerfile: services/adapters/vmware-adapter/Dockerfile
+    image: zenith/adapter-vmware:${VERSION:-latest}
+    environment:
+      ADAPTER_ID: ${VMWARE_ADAPTER_ID}
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      CORE_SERVICE_URL: http://core-service:8001
+      VAULT_SERVICE_URL: http://vault-service:8003
+      METRICS_PORT: "9091"
+      SERVICE_CERT: /certs/vmware-adapter.crt
+      SERVICE_KEY: /certs/vmware-adapter.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8081"
+    depends_on:
+      core-service:
+        condition: service_healthy
+      vault-service:
+        condition: service_healthy
+    profiles:
+      - adapters
+
+  kubernetes-adapter:
+    <<: [*common, *mtls]
+    build:
+      context: .
+      dockerfile: services/adapters/kubernetes-adapter/Dockerfile
+    image: zenith/adapter-kubernetes:${VERSION:-latest}
+    environment:
+      ADAPTER_ID: ${K8S_ADAPTER_ID}
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      CORE_SERVICE_URL: http://core-service:8001
+      VAULT_SERVICE_URL: http://vault-service:8003
+      METRICS_PORT: "9092"
+      SERVICE_CERT: /certs/kubernetes-adapter.crt
+      SERVICE_KEY: /certs/kubernetes-adapter.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8082"
+    depends_on:
+      core-service:
+        condition: service_healthy
+    profiles:
+      - adapters
+
+  netapp-adapter:
+    <<: [*common, *mtls]
+    build:
+      context: .
+      dockerfile: services/adapters/netapp-adapter/Dockerfile
+    image: zenith/adapter-netapp:${VERSION:-latest}
+    environment:
+      ADAPTER_ID: ${NETAPP_ADAPTER_ID}
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      CORE_SERVICE_URL: http://core-service:8001
+      VAULT_SERVICE_URL: http://vault-service:8003
+      METRICS_PORT: "9093"
+      SERVICE_CERT: /certs/netapp-adapter.crt
+      SERVICE_KEY: /certs/netapp-adapter.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8083"
+      MOCK_MODE: ${NETAPP_MOCK_MODE:-false}
+    depends_on:
+      core-service:
+        condition: service_healthy
+    profiles:
+      - adapters
+
+  network-adapter:
+    <<: [*common, *mtls]
+    build:
+      context: .
+      dockerfile: services/adapters/network-adapter/Dockerfile
+    image: zenith/adapter-network:${VERSION:-latest}
+    environment:
+      ADAPTER_ID: ${NETWORK_ADAPTER_ID}
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      CORE_SERVICE_URL: http://core-service:8001
+      VAULT_SERVICE_URL: http://vault-service:8003
+      METRICS_PORT: "9094"
+      SERVICE_CERT: /certs/network-adapter.crt
+      SERVICE_KEY: /certs/network-adapter.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8084"
+    depends_on:
+      core-service:
+        condition: service_healthy
+    profiles:
+      - adapters
+
+  veeam-adapter:
+    <<: [*common, *mtls]
+    build:
+      context: .
+      dockerfile: services/adapters/veeam-adapter/Dockerfile
+    image: zenith/adapter-veeam:${VERSION:-latest}
+    environment:
+      ADAPTER_ID: ${VEEAM_ADAPTER_ID}
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      CORE_SERVICE_URL: http://core-service:8001
+      VAULT_SERVICE_URL: http://vault-service:8003
+      METRICS_PORT: "9095"
+      SERVICE_CERT: /certs/veeam-adapter.crt
+      SERVICE_KEY: /certs/veeam-adapter.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8085"
+    depends_on:
+      core-service:
+        condition: service_healthy
+    profiles:
+      - adapters
+
+  k10-adapter:
+    <<: [*common, *mtls]
+    build:
+      context: .
+      dockerfile: services/adapters/k10-adapter/Dockerfile
+    image: zenith/adapter-k10:${VERSION:-latest}
+    environment:
+      ADAPTER_ID: ${K10_ADAPTER_ID}
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      CORE_SERVICE_URL: http://core-service:8001
+      VAULT_SERVICE_URL: http://vault-service:8003
+      METRICS_PORT: "9096"
+      SERVICE_CERT: /certs/k10-adapter.crt
+      SERVICE_KEY: /certs/k10-adapter.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8086"
+    depends_on:
+      core-service:
+        condition: service_healthy
+    profiles:
+      - adapters
+
+  commvault-adapter:
+    <<: [*common, *mtls]
+    build:
+      context: .
+      dockerfile: services/adapters/commvault-adapter/Dockerfile
+    image: zenith/adapter-commvault:${VERSION:-latest}
+    environment:
+      ADAPTER_ID: ${COMMVAULT_ADAPTER_ID}
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      CORE_SERVICE_URL: http://core-service:8001
+      VAULT_SERVICE_URL: http://vault-service:8003
+      METRICS_PORT: "9097"
+      SERVICE_CERT: /certs/commvault-adapter.crt
+      SERVICE_KEY: /certs/commvault-adapter.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8087"
+    depends_on:
+      core-service:
+        condition: service_healthy
+    profiles:
+      - adapters
