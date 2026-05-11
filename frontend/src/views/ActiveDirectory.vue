@@ -3,8 +3,8 @@
     <div class="page-wrap">
       <div class="page-header">
         <div>
-          <h1 class="page-title">Active Directory</h1>
-          <div class="page-sub">LDAP authentication, user management, and group role mapping</div>
+          <h1 class="page-title">Single Sign-On</h1>
+          <div class="page-sub">LDAP / Active Directory authentication, user management, and group role mapping</div>
         </div>
         <div class="header-right">
           <div class="conn-badge" :class="connBadgeClass">

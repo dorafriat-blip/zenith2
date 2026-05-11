@@ -71,6 +71,74 @@ class VCenterClient:
         container.Destroy()
         return ds
 
+    def get_all_templates(self) -> list[vim.VirtualMachine]:
+        all_vms = self.get_all_vms()
+        return [vm for vm in all_vms if vm.config and vm.config.template]
+
+    def get_all_resource_pools(self) -> list[vim.ResourcePool]:
+        content = self.get_content()
+        container = content.viewManager.CreateContainerView(
+            content.rootFolder, [vim.ResourcePool], True
+        )
+        pools = list(container.view)
+        container.Destroy()
+        return pools
+
+    def get_all_vm_folders(self) -> list[vim.Folder]:
+        content = self.get_content()
+        container = content.viewManager.CreateContainerView(
+            content.rootFolder, [vim.Folder], True
+        )
+        folders = [f for f in container.view if hasattr(f, "childType") and vim.VirtualMachine in f.childType]
+        container.Destroy()
+        return folders
+
+    def clone_from_template(
+        self,
+        template_moref: str,
+        vm_name: str,
+        datastore_moref: str | None = None,
+        resource_pool_moref: str | None = None,
+        folder_moref: str | None = None,
+        power_on: bool = True,
+    ) -> str:
+        """Clone a VM from template. Returns new VM moref."""
+        content = self.get_content()
+        template_vm = content.searchIndex.FindByManagedObjectReference(
+            vim.ManagedObjectReference(type="VirtualMachine", value=template_moref)
+        ) or vim.VirtualMachine(template_moref)
+
+        # Resolve destination folder
+        if folder_moref:
+            folder = content.searchIndex.FindByManagedObjectReference(
+                vim.ManagedObjectReference(type="Folder", value=folder_moref)
+            )
+        else:
+            folder = content.rootFolder.childEntity[0].vmFolder if content.rootFolder.childEntity else None
+
+        if not folder:
+            raise RuntimeError("Could not resolve destination folder")
+
+        # Build relocate spec
+        relocate_spec = vim.vm.RelocateSpec()
+        if datastore_moref:
+            relocate_spec.datastore = vim.ManagedObjectReference(type="Datastore", value=datastore_moref)
+        if resource_pool_moref:
+            relocate_spec.pool = vim.ManagedObjectReference(type="ResourcePool", value=resource_pool_moref)
+
+        clone_spec = vim.vm.CloneSpec(
+            location=relocate_spec,
+            powerOn=power_on,
+            template=False,
+        )
+
+        task = template_vm.CloneVM_Task(folder=folder, name=vm_name, spec=clone_spec)
+        self._wait_for_task(task, timeout=600)
+
+        if task.info.result:
+            return task.info.result._moId
+        return ""
+
     def power_on_vm(self, vm_moref: str) -> None:
         vm = self._get_vm_by_moref(vm_moref)
         task = vm.PowerOnVM_Task()

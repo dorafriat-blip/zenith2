@@ -21,6 +21,10 @@
 
       <!-- Tabs -->
       <div class="tab-bar">
+        <button :class="['tab-btn', activeTab === 'builtin' && 'active']" @click="activeTab = 'builtin'; loadBuiltins()">
+          <svg viewBox="0 0 16 16" fill="none" style="width:13px;height:13px;margin-right:4px;vertical-align:middle"><path d="M8 1.5l1.8 3.6 4 .6-2.9 2.8.7 4L8 10.4l-3.6 1.9.7-4L2.2 5.7l4-.6z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
+          Built-in
+        </button>
         <button :class="['tab-btn', activeTab === 'scripts' && 'active']" @click="activeTab = 'scripts'">
           Scripts <span class="tab-count">{{ scripts.length }}</span>
         </button>
@@ -31,6 +35,150 @@
           Recent Executions
         </button>
       </div>
+
+      <!-- Built-in Workflows Tab -->
+      <div v-if="activeTab === 'builtin'" class="content-card">
+        <div class="builtin-header">
+          <div>
+            <div class="builtin-title">Integrated Workflows</div>
+            <div class="builtin-sub">Pre-built workflows that integrate directly with your connected adapters. No scripting required.</div>
+          </div>
+        </div>
+
+        <!-- VMware: Deploy VMs from Template -->
+        <div class="builtin-card">
+          <div class="builtin-card-head">
+            <div class="builtin-icon builtin-icon-vmware">
+              <svg viewBox="0 0 20 20" fill="none"><rect x="2" y="4" width="16" height="12" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M7 10h6M10 7v6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            </div>
+            <div>
+              <div class="builtin-name">Deploy VMs from Template</div>
+              <div class="builtin-desc">Clone one or more VMs from a vCenter template. Select template, count, datastore, and resource pool.</div>
+            </div>
+            <button class="btn btn-primary btn-sm builtin-run-btn" @click="openDeploy">Run Workflow</button>
+          </div>
+          <div class="builtin-meta">
+            <span class="meta-chip">VMware vCenter</span>
+            <span class="meta-chip">Compute</span>
+            <span class="meta-chip">Day-2</span>
+          </div>
+        </div>
+
+        <div v-if="!vmwareAdapters.length" class="builtin-no-adapters">
+          <svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="#f5a623" stroke-width="1.2"/><path d="M8 5v4M8 11.5v.5" stroke="#f5a623" stroke-width="1.2" stroke-linecap="round"/></svg>
+          No VMware adapters active. Register and connect a VMware vCenter adapter to use built-in workflows.
+        </div>
+      </div>
+
+      <!-- Deploy VMs Modal -->
+      <Teleport to="body">
+        <div v-if="showDeploy" class="modal-backdrop" @click.self="showDeploy = false">
+          <div class="modal-lg">
+            <div class="modal-head">
+              <span class="modal-title">Deploy VMs from Template</span>
+              <button class="modal-x" @click="showDeploy = false">&#x2715;</button>
+            </div>
+            <div class="modal-body">
+
+              <!-- Step 1: Adapter selection -->
+              <div class="deploy-section">
+                <div class="deploy-section-title">1. vCenter Source</div>
+                <div class="field">
+                  <label class="field-label">VMware Adapter</label>
+                  <select v-model="deploy.adapterId" class="field-select" @change="onAdapterChange">
+                    <option value="">— Select adapter —</option>
+                    <option v-for="a in vmwareAdapters" :key="a.id" :value="a.id">{{ a.name }}</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Step 2: Template -->
+              <div class="deploy-section" v-if="deploy.adapterId">
+                <div class="deploy-section-title">2. VM Template</div>
+                <div v-if="deploy.loadingTemplates" class="loading-inline">
+                  <div class="spinner-sm"></div> Loading templates from vCenter…
+                </div>
+                <div v-else-if="!deploy.templates.length" class="warn-inline">No templates found in this vCenter.</div>
+                <div v-else class="template-grid">
+                  <div
+                    v-for="t in deploy.templates"
+                    :key="t.moref"
+                    :class="['template-card', deploy.templateMoref === t.moref && 'template-selected']"
+                    @click="deploy.templateMoref = t.moref; deploy.templateName = t.name"
+                  >
+                    <div class="template-name">{{ t.name }}</div>
+                    <div class="template-meta">{{ t.guest_os }}</div>
+                    <div class="template-meta">{{ t.cpu_count }} vCPU · {{ (t.memory_mb / 1024).toFixed(0) }} GB RAM</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 3: Deploy config -->
+              <div class="deploy-section" v-if="deploy.templateMoref">
+                <div class="deploy-section-title">3. Deployment Configuration</div>
+                <div class="deploy-grid">
+                  <div class="field span-2">
+                    <label class="field-label">VM Name Prefix</label>
+                    <input v-model="deploy.namePrefix" class="field-input" placeholder="e.g. web-prod" />
+                    <div class="field-hint">VMs will be named: {{ deploy.namePrefix }}-1, {{ deploy.namePrefix }}-2, …</div>
+                  </div>
+                  <div class="field">
+                    <label class="field-label">Count</label>
+                    <div class="count-row">
+                      <button class="count-btn" @click="deploy.count = Math.max(1, deploy.count - 1)">−</button>
+                      <input v-model.number="deploy.count" type="number" min="1" max="20" class="field-input count-input" />
+                      <button class="count-btn" @click="deploy.count = Math.min(20, deploy.count + 1)">+</button>
+                    </div>
+                    <div class="field-hint">Max 20 per run</div>
+                  </div>
+                  <div class="field">
+                    <label class="field-label">Power On after deploy</label>
+                    <label class="toggle-label">
+                      <input v-model="deploy.powerOn" type="checkbox" class="form-check" />
+                      Power on VMs automatically
+                    </label>
+                  </div>
+                  <div class="field span-2">
+                    <label class="field-label">Datastore</label>
+                    <select v-model="deploy.datastoreMoref" class="field-select">
+                      <option value="">— Same as template —</option>
+                      <option v-for="ds in deploy.datastores" :key="ds.moref" :value="ds.moref">
+                        {{ ds.name }} ({{ ds.free_gb }} GB free)
+                      </option>
+                    </select>
+                  </div>
+                  <div class="field span-2">
+                    <label class="field-label">Resource Pool</label>
+                    <select v-model="deploy.resourcePoolMoref" class="field-select">
+                      <option value="">— Default resource pool —</option>
+                      <option v-for="rp in deploy.resourcePools" :key="rp.moref" :value="rp.moref">
+                        {{ rp.parent ? rp.parent + ' / ' : '' }}{{ rp.name }}
+                      </option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Summary -->
+              <div v-if="deploy.templateMoref && deploy.namePrefix" class="deploy-summary">
+                <div class="summary-title">Summary</div>
+                <div class="summary-row">Will deploy <strong>{{ deploy.count }}</strong> VM{{ deploy.count > 1 ? 's' : '' }} from template <strong>{{ deploy.templateName }}</strong></div>
+                <div class="summary-row">Names: <span class="mono-sm">{{ previewNames }}</span></div>
+                <div class="summary-row" v-if="deploy.powerOn">VMs will be powered on after deployment</div>
+              </div>
+
+              <div v-if="deployError" class="form-err">{{ deployError }}</div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn btn-secondary" @click="showDeploy = false">Cancel</button>
+              <button class="btn btn-primary" :disabled="!canDeploy || deploying" @click="runDeploy">
+                <span v-if="deploying" class="spinner-sm spinner-white"></span>
+                {{ deploying ? `Deploying ${deployProgress}…` : `Deploy ${deploy.count} VM${deploy.count > 1 ? 's' : ''}` }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Teleport>
 
       <!-- Scripts Tab -->
       <div v-if="activeTab === 'scripts'" class="content-card">
@@ -345,15 +493,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import AppLayout from '@/components/shared/AppLayout.vue'
 import axios from 'axios'
+import { useAuthStore } from '@/stores/auth'
+
+const authStore = useAuthStore()
 
 interface Script { id: string; name: string; language: string; description: string; content: string; size: number; created_at: string; updated_at: string }
 interface Workflow { id: string; name: string; description?: string; trigger_type: string; trigger_config: Record<string, any>; steps: any[]; enabled: boolean; created_at: string; updated_at: string }
 interface Execution { id: string; workflow_id: string; status: string; started_at: string; completed_at?: string; results: any[]; error?: string }
 
-const activeTab = ref<'scripts' | 'workflows' | 'executions'>('scripts')
+const activeTab = ref<'builtin' | 'scripts' | 'workflows' | 'executions'>('builtin')
 const scripts = ref<Script[]>([])
 const workflows = ref<Workflow[]>([])
 const executions = ref<Execution[]>([])
@@ -407,7 +558,125 @@ async function loadExecutions() {
   finally { loadingExecs.value = false }
 }
 
-onMounted(() => { loadScripts(); loadWorkflows() })
+onMounted(() => { loadScripts(); loadWorkflows(); loadBuiltins() })
+
+// ── Built-in Workflows ────────────────────────────────────────────────────────
+
+interface AdapterRow { id: string; name: string; type: string; state: string }
+interface TemplateRow { moref: string; name: string; guest_os: string; cpu_count: number; memory_mb: number }
+interface DSRow { moref: string; name: string; free_gb: number; capacity_gb: number }
+interface RPRow { moref: string; name: string; parent: string }
+
+const vmwareAdapters = ref<AdapterRow[]>([])
+
+async function loadBuiltins() {
+  try {
+    const adapters = (await axios.get('/api/v1/adapters')).data
+    vmwareAdapters.value = adapters.filter((a: AdapterRow) => a.type === 'vmware' && a.state === 'active')
+  } catch { vmwareAdapters.value = [] }
+}
+
+// Deploy modal state
+const showDeploy = ref(false)
+const deploying = ref(false)
+const deployProgress = ref('')
+const deployError = ref('')
+
+const deploy = reactive({
+  adapterId: '',
+  templateMoref: '',
+  templateName: '',
+  namePrefix: '',
+  count: 1,
+  powerOn: true,
+  datastoreMoref: '',
+  resourcePoolMoref: '',
+  loadingTemplates: false,
+  templates: [] as TemplateRow[],
+  datastores: [] as DSRow[],
+  resourcePools: [] as RPRow[],
+})
+
+const previewNames = computed(() => {
+  const names = Array.from({ length: Math.min(deploy.count, 3) }, (_, i) => `${deploy.namePrefix}-${i + 1}`)
+  return deploy.count > 3 ? names.join(', ') + ` … -${deploy.count}` : names.join(', ')
+})
+
+const canDeploy = computed(() =>
+  deploy.adapterId && deploy.templateMoref && deploy.namePrefix.trim() && deploy.count >= 1 && deploy.count <= 20
+)
+
+async function openDeploy() {
+  Object.assign(deploy, {
+    adapterId: vmwareAdapters.value[0]?.id || '',
+    templateMoref: '', templateName: '', namePrefix: '', count: 1, powerOn: true,
+    datastoreMoref: '', resourcePoolMoref: '', templates: [], datastores: [], resourcePools: [],
+  })
+  deployError.value = ''
+  showDeploy.value = true
+  if (deploy.adapterId) await onAdapterChange()
+}
+
+async function onAdapterChange() {
+  if (!deploy.adapterId) return
+  deploy.loadingTemplates = true
+  deploy.templates = []
+  deploy.templateMoref = ''
+  deploy.templateName = ''
+  deploy.datastores = []
+  deploy.resourcePools = []
+  try {
+    const [tpl, ds, rp] = await Promise.all([
+      axios.get(`/api/v1/inventory/adapters/${deploy.adapterId}/templates`),
+      axios.get(`/api/v1/inventory/adapters/${deploy.adapterId}/datastores`),
+      axios.get(`/api/v1/inventory/adapters/${deploy.adapterId}/resource-pools`),
+    ])
+    deploy.templates = tpl.data
+    deploy.datastores = ds.data
+    deploy.resourcePools = rp.data.filter((rp: RPRow) => rp.name !== 'Resources')
+  } catch (e: any) {
+    deployError.value = e.response?.data?.detail || 'Failed to load vCenter data'
+  } finally { deploy.loadingTemplates = false }
+}
+
+async function runDeploy() {
+  if (!canDeploy.value) return
+  deploying.value = true
+  deployError.value = ''
+  const results: string[] = []
+  const authStore = useAuthStore()
+
+  for (let i = 1; i <= deploy.count; i++) {
+    const vmName = `${deploy.namePrefix}-${i}`
+    deployProgress.value = `${i}/${deploy.count} (${vmName})`
+    try {
+      await axios.post('/api/v1/operations', {
+        type: 'vm.deploy_from_template',
+        target_entity_id: '00000000-0000-0000-0000-000000000000',  // placeholder — adapter uses template_moref from params
+        target_adapter_id: deploy.adapterId,
+        parameters: {
+          template_moref: deploy.templateMoref,
+          vm_name: vmName,
+          datastore_moref: deploy.datastoreMoref || null,
+          resource_pool_moref: deploy.resourcePoolMoref || null,
+          power_on: deploy.powerOn,
+        },
+        requested_by: authStore.userId || '00000000-0000-0000-0000-000000000000',
+        idempotency_key: `deploy-${deploy.templateMoref}-${vmName}-${Date.now()}`,
+      })
+      results.push(vmName)
+    } catch (e: any) {
+      deployError.value = `Failed on ${vmName}: ${e.response?.data?.detail || e.message}`
+      break
+    }
+  }
+  deploying.value = false
+  if (!deployError.value) {
+    showDeploy.value = false
+    activeTab.value = 'executions'
+    await loadExecutions()
+  }
+}
 
 function openUpload() { uploadForm.file = null; uploadForm.language = 'python'; uploadForm.description = ''; showUpload.value = true }
 function handleFileSelect(e: Event) {
@@ -618,4 +887,67 @@ function calcDuration(e: Execution) {
 .toast { position: fixed; bottom: 24px; right: 24px; padding: 12px 20px; border-radius: 5px; font-size: 13px; font-weight: 500; z-index: 9999; box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
 .toast-success { background: #2bb573; color: #fff; }
 .toast-error { background: #e2231a; color: #fff; }
+
+/* Built-in workflows */
+.builtin-header { padding: 16px 20px; border-bottom: 1px solid var(--color-border); background: #f8f9fb; }
+.builtin-title { font-size: 14px; font-weight: 600; color: var(--color-text); }
+.builtin-sub { font-size: 12px; color: var(--color-text-muted); margin-top: 2px; }
+.builtin-card { margin: 16px 20px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 6px; padding: 16px; }
+.builtin-card-head { display: flex; align-items: flex-start; gap: 14px; }
+.builtin-icon { width: 40px; height: 40px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.builtin-icon svg { width: 20px; height: 20px; }
+.builtin-icon-vmware { background: #e6f5fb; color: #049fd4; border: 1px solid #b8e4f5; }
+.builtin-name { font-size: 14px; font-weight: 600; color: var(--color-text); margin-bottom: 4px; }
+.builtin-desc { font-size: 12px; color: var(--color-text-muted); line-height: 1.5; max-width: 480px; }
+.builtin-run-btn { margin-left: auto; flex-shrink: 0; }
+.builtin-meta { display: flex; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #f0f2f5; }
+.meta-chip { background: #f0f2f5; color: #6b7a8f; font-size: 11px; padding: 2px 8px; border-radius: 10px; font-weight: 500; }
+.builtin-no-adapters { display: flex; align-items: center; gap: 8px; margin: 12px 20px; padding: 10px 14px; background: #fef8ee; border: 1px solid #fcd3a0; border-radius: 5px; font-size: 13px; color: #92400e; }
+.builtin-no-adapters svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+/* Deploy modal */
+.modal-lg { background: #fff; border-radius: 6px; box-shadow: 0 8px 32px rgba(0,0,0,0.18); width: 680px; max-width: 96vw; max-height: 90vh; display: flex; flex-direction: column; }
+.modal-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--color-border); }
+.modal-title { font-size: 15px; font-weight: 700; color: var(--color-text); }
+.modal-x { background: none; border: none; font-size: 15px; color: var(--color-text-muted); cursor: pointer; padding: 2px 6px; border-radius: 3px; }
+.modal-x:hover { background: #f0f2f5; }
+.modal-body { padding: 0; overflow-y: auto; flex: 1; }
+.modal-foot { padding: 14px 20px; border-top: 1px solid var(--color-border); display: flex; justify-content: flex-end; gap: 8px; }
+
+.deploy-section { padding: 16px 20px; border-bottom: 1px solid #f0f2f5; }
+.deploy-section:last-child { border-bottom: none; }
+.deploy-section-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-text-muted); margin-bottom: 12px; }
+.deploy-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.span-2 { grid-column: span 2; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-muted); }
+.field-input { padding: 7px 10px; font-size: 13px; border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text); background: #fff; box-sizing: border-box; width: 100%; }
+.field-input:focus { outline: none; border-color: var(--color-blue); }
+.field-select { padding: 7px 10px; font-size: 13px; border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text); background: #fff; width: 100%; }
+.field-hint { font-size: 11px; color: var(--color-text-muted); }
+
+.template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.template-card { border: 1px solid var(--color-border); border-radius: 5px; padding: 12px; cursor: pointer; transition: all 0.12s; }
+.template-card:hover { border-color: var(--color-blue); background: #f0f8fd; }
+.template-selected { border-color: var(--color-blue) !important; background: #e6f5fb !important; box-shadow: 0 0 0 2px rgba(4,159,212,0.2); }
+.template-name { font-size: 13px; font-weight: 600; color: var(--color-text); margin-bottom: 4px; }
+.template-meta { font-size: 11px; color: var(--color-text-muted); }
+
+.count-row { display: flex; align-items: center; gap: 6px; }
+.count-btn { width: 28px; height: 28px; border: 1px solid var(--color-border); border-radius: 4px; background: #fff; cursor: pointer; font-size: 16px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.count-btn:hover { background: #f5f7fa; }
+.count-input { width: 60px; text-align: center; }
+.toggle-label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; padding: 8px 0; }
+.form-check { width: 14px; height: 14px; accent-color: var(--color-blue); }
+
+.deploy-summary { margin: 0 20px 16px; padding: 12px 16px; background: #f0f8fd; border: 1px solid #b8e4f5; border-radius: 5px; }
+.summary-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #0369a1; margin-bottom: 8px; }
+.summary-row { font-size: 13px; color: var(--color-text); margin-bottom: 4px; }
+.summary-row:last-child { margin-bottom: 0; }
+
+.loading-inline { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-text-muted); padding: 8px 0; }
+.warn-inline { font-size: 13px; color: #92400e; padding: 8px 0; }
+.form-err { margin: 0 20px 12px; padding: 9px 12px; background: #fff5f5; border: 1px solid #fcd3d1; border-radius: 4px; font-size: 13px; color: #e2231a; }
+.spinner-sm { width: 14px; height: 14px; border: 2px solid rgba(0,0,0,0.15); border-top-color: var(--color-blue); border-radius: 50%; animation: spin 0.7s linear infinite; display: inline-block; }
+.spinner-white { border-color: rgba(255,255,255,0.3); border-top-color: #fff; }
 </style>

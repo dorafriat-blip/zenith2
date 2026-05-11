@@ -162,6 +162,21 @@ class VMwareAdapter(BaseAdapter):
             )
 
     async def _dispatch_operation(self, op_type: str, moref: str, params: dict, loop) -> None:
+        if op_type == "vm.deploy_from_template":
+            template_moref = params.get("template_moref") or moref
+            vm_name = params.get("vm_name", "new-vm")
+            datastore_moref = params.get("datastore_moref") or None
+            resource_pool_moref = params.get("resource_pool_moref") or None
+            folder_moref = params.get("folder_moref") or None
+            power_on = params.get("power_on", True)
+            await loop.run_in_executor(
+                None,
+                lambda: self._vcenter.clone_from_template(
+                    template_moref, vm_name, datastore_moref, resource_pool_moref, folder_moref, power_on
+                ),
+            )
+            return
+
         dispatch = {
             "vm.power_on": lambda: self._vcenter.power_on_vm(moref),
             "vm.power_off": lambda: self._vcenter.power_off_vm(moref),

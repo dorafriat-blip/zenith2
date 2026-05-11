@@ -81,7 +81,16 @@
       "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); p=d['paths']['/secrets']; print\\(json.dumps\\(p.get\\('post',{}\\).get\\('requestBody',{}\\), indent=2\\)\\)\")",
       "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(json.dumps\\(d['components']['schemas']['SecretCreate'], indent=2\\)\\)\")",
       "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(type\\(d\\), str\\(d\\)[:300]\\)\")",
-      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('AD configured:', d['configured'], '| dev_mode:', d['dev_mode'], '| server:', d['server']\\)\")"
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('AD configured:', d['configured'], '| dev_mode:', d['dev_mode'], '| server:', d['server']\\)\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); templates=[v for v in d if v['metadata'].get\\('is_template'\\)]; print\\(f'VMs: {len\\(d\\)}, templates: {len\\(templates\\)}'\\); [print\\(f'  {t[\\\\\"name\\\\\"]}'\\) for t in templates[:5]]\")",
+      "Bash(docker build *)",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(f'Templates: {len\\(d\\)}'\\); [print\\(f'  {t[\\\\\"name\\\\\"]}'\\) for t in d[:5]]\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(f'Templates: {len\\(d\\)}'\\); [print\\(f'  {t[\\\\\"name\\\\\"]}'\\) for t in d]\")",
+      "Bash(docker cp *)",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(f'OK: {len\\(d\\)} templates'\\) if isinstance\\(d,list\\) else print\\('ERR:', str\\(d\\)[:100]\\)\")",
+      "Bash(python -c \"import sys,json; [print\\(f'  {t[\\\\\"name\\\\\"]} | {t[\\\\\"guest_os\\\\\"]} | {t[\\\\\"cpu_count\\\\\"]}vCPU {t[\\\\\"memory_mb\\\\\"]}MB'\\) for t in json.load\\(sys.stdin\\)]\")",
+      "Bash(python -c \"import sys,json; [print\\(f'  {d[\\\\\"name\\\\\"]} \\({d[\\\\\"free_gb\\\\\"]} GB free\\)'\\) for d in json.load\\(sys.stdin\\)]\")",
+      "Bash(python -c \"import sys,json; [print\\(f'  {d[\\\\\"name\\\\\"]} {d[\\\\\"free_gb\\\\\"]}GB free'\\) for d in json.load\\(sys.stdin\\)]\")"
     ]
   }
 }

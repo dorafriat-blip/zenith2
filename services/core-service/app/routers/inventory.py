@@ -3,11 +3,14 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
 from ..services import entity_service
+from ..models.adapter import Adapter
 from ..models.entity import Entity
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
@@ -190,3 +193,42 @@ async def search(
     stmt = stmt.limit(limit)
     result = await db.execute(stmt)
     return [_row_to_dict(e) for e in result.scalars().all()]
+
+
+async def _adapter_proxy(db: AsyncSession, adapter_id: str, path: str) -> list[dict]:
+    """Forward a request to a specific adapter's HTTP API."""
+    result = await db.execute(select(Adapter).where(Adapter.id == uuid.UUID(adapter_id)))
+    adapter = result.scalar_one_or_none()
+    if not adapter:
+        raise HTTPException(404, f"Adapter {adapter_id} not found")
+    if adapter.state not in ("active", "degraded"):
+        raise HTTPException(503, f"Adapter {adapter.name} not operational ({adapter.state})")
+    try:
+        async with httpx.AsyncClient(base_url=adapter.endpoint, timeout=15.0) as client:
+            resp = await client.get(path)
+            resp.raise_for_status()
+            return resp.json()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"Adapter request failed: {exc}")
+
+
+@router.get("/adapters/{adapter_id}/templates")
+async def list_templates(adapter_id: str, db: AsyncSession = Depends(get_db)) -> list[dict]:
+    return await _adapter_proxy(db, adapter_id, "/templates")
+
+
+@router.get("/adapters/{adapter_id}/resource-pools")
+async def list_resource_pools(adapter_id: str, db: AsyncSession = Depends(get_db)) -> list[dict]:
+    return await _adapter_proxy(db, adapter_id, "/resource-pools")
+
+
+@router.get("/adapters/{adapter_id}/datastores")
+async def list_datastores_detail(adapter_id: str, db: AsyncSession = Depends(get_db)) -> list[dict]:
+    return await _adapter_proxy(db, adapter_id, "/datastores")
+
+
+@router.get("/adapters/{adapter_id}/folders")
+async def list_folders(adapter_id: str, db: AsyncSession = Depends(get_db)) -> list[dict]:
+    return await _adapter_proxy(db, adapter_id, "/folders")

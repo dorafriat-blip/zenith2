@@ -85,17 +85,136 @@ async def lifespan(app):
     await _adapter.startup()
     logger.info("vmware_adapter.ready", adapter_id=ADAPTER_ID)
 
-    # Mount adapter FastAPI app
-    adapter_app = _adapter.create_app()
-    app.mount("/", adapter_app)
-
     yield
 
     await _adapter.shutdown()
 
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
+from fastapi.responses import JSONResponse
+
 app = FastAPI(title="Zenith VMware Adapter", lifespan=lifespan, docs_url=None)
+
+
+@app.get("/health")
+async def health() -> dict:
+    if _adapter is None:
+        return {"state": "starting"}
+    return {
+        "adapter": _adapter.name,
+        "state": _adapter.state_machine.state.value,
+        "circuit_breaker": _adapter.circuit_breaker.state.value,
+    }
+
+
+@app.get("/metrics")
+async def metrics() -> Response:
+    if _adapter is None:
+        return Response(content="", media_type="text/plain")
+    data, ct = _adapter.metrics.render()
+    return Response(content=data, media_type=ct)
+
+
+@app.post("/operations")
+async def execute_op(request: dict) -> dict:
+    from zenith_adapter_sdk import OperationRequest, OperationStatus, OperationResult
+    if _adapter is None:
+        return {"status": "failed", "error_message": "Adapter not ready"}
+    op = OperationRequest(**request)
+    result = await _adapter.execute_operation(op)
+    return result.model_dump()
+
+
+async def _ensure_connected():
+    """Reconnect vCenter session if expired."""
+    import asyncio
+    lp = asyncio.get_event_loop()
+    try:
+        await lp.run_in_executor(None, _adapter._vcenter.get_content)
+    except Exception:
+        await lp.run_in_executor(None, _adapter._vcenter.connect)
+
+
+@app.get("/templates")
+async def list_templates():
+    import asyncio
+    if _adapter is None:
+        return []
+    lp = asyncio.get_event_loop()
+    await _ensure_connected()
+    templates = await lp.run_in_executor(None, _adapter._vcenter.get_all_templates)
+    result = []
+    for t in templates:
+        try:
+            cfg = t.config
+            result.append({
+                "moref": t._moId,
+                "name": cfg.name if cfg else t._moId,
+                "guest_os": cfg.guestFullName if cfg else "",
+                "cpu_count": cfg.hardware.numCPU if cfg and cfg.hardware else 0,
+                "memory_mb": cfg.hardware.memoryMB if cfg and cfg.hardware else 0,
+            })
+        except Exception:
+            pass
+    return sorted(result, key=lambda x: x["name"])
+
+
+@app.get("/resource-pools")
+async def list_resource_pools():
+    import asyncio
+    if _adapter is None:
+        return []
+    lp = asyncio.get_event_loop()
+    await _ensure_connected()
+    pools = await lp.run_in_executor(None, _adapter._vcenter.get_all_resource_pools)
+    result = []
+    for p in pools:
+        try:
+            result.append({"moref": p._moId, "name": p.name, "parent": getattr(p.parent, "name", "")})
+        except Exception:
+            pass
+    return result
+
+
+@app.get("/datastores")
+async def list_datastores_detail():
+    import asyncio
+    if _adapter is None:
+        return []
+    lp = asyncio.get_event_loop()
+    await _ensure_connected()
+    dss = await lp.run_in_executor(None, _adapter._vcenter.get_all_datastores)
+    result = []
+    for ds in dss:
+        try:
+            s = ds.summary
+            result.append({
+                "moref": ds._moId,
+                "name": s.name if s else ds._moId,
+                "capacity_gb": round(s.capacity / 1024**3, 1) if s and s.capacity else 0,
+                "free_gb": round(s.freeSpace / 1024**3, 1) if s and s.freeSpace else 0,
+                "type": s.type if s else "",
+            })
+        except Exception:
+            pass
+    return sorted(result, key=lambda x: x["name"])
+
+
+@app.get("/folders")
+async def list_folders():
+    import asyncio
+    if _adapter is None:
+        return []
+    lp = asyncio.get_event_loop()
+    await _ensure_connected()
+    folders = await lp.run_in_executor(None, _adapter._vcenter.get_all_vm_folders)
+    result = []
+    for f in folders:
+        try:
+            result.append({"moref": f._moId, "name": f.name, "parent": getattr(f.parent, "name", "")})
+        except Exception:
+            pass
+    return result
 
 
 if __name__ == "__main__":

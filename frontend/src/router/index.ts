@@ -16,7 +16,7 @@ const router = createRouter({
     { path: '/metrics', name: 'Metrics', component: () => import('@/views/Metrics.vue') },
     { path: '/rbac', name: 'RBAC', component: () => import('@/views/RBAC.vue') },
     { path: '/secrets', name: 'Secrets', component: () => import('@/views/Secrets.vue') },
-    { path: '/directory', name: 'ActiveDirectory', component: () => import('@/views/ActiveDirectory.vue') },
+    { path: '/directory', name: 'SingleSignOn', component: () => import('@/views/ActiveDirectory.vue') },
     { path: '/system', name: 'System', component: () => import('@/views/System.vue') },
   ],
 })
