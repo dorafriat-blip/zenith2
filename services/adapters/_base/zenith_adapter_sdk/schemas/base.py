@@ -20,6 +20,7 @@ def _uuid() -> uuid.UUID:
 
 class EntityType(str, Enum):
     VIRTUAL_MACHINE = "virtual_machine"
+    VM_TEMPLATE = "vm_template"
     HOST = "host"
     KUBERNETES_CLUSTER = "kubernetes_cluster"
     KUBERNETES_NODE = "kubernetes_node"

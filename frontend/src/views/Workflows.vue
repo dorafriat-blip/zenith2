@@ -243,22 +243,87 @@
       </div>
 
       <!-- Executions Tab -->
-      <div v-if="activeTab === 'executions'" class="content-card">
-        <div v-if="loadingExecs" class="empty-state"><div class="spinner"></div></div>
-        <div v-else-if="executions.length === 0" class="empty-state"><p class="empty-text">No recent executions</p></div>
-        <table v-else class="data-table">
-          <thead><tr><th>ID</th><th>Workflow</th><th>Status</th><th>Started</th><th>Duration</th><th>Actions</th></tr></thead>
-          <tbody>
-            <tr v-for="e in executions" :key="e.id">
-              <td class="mono text-muted">{{ e.id.slice(0,8) }}…</td>
-              <td class="mono text-muted">{{ e.workflow_id.slice(0,8) }}…</td>
-              <td><span :class="execStatusBadge(e.status)">{{ e.status }}</span></td>
-              <td class="text-muted">{{ formatDate(e.started_at) }}</td>
-              <td class="text-muted">{{ calcDuration(e) }}</td>
-              <td><button class="btn btn-sm btn-secondary" @click="viewExecDetail(e)">View</button></td>
-            </tr>
-          </tbody>
-        </table>
+      <div v-if="activeTab === 'executions'" class="exec-pane">
+        <!-- Left: execution list -->
+        <div class="exec-list">
+          <div class="exec-list-toolbar">
+            <span class="exec-list-title">Recent Executions</span>
+            <button class="btn btn-sm btn-secondary" @click="loadExecutions">
+              <svg viewBox="0 0 16 16" fill="none" style="width:12px;height:12px;margin-right:4px"><path d="M3 8a5 5 0 1 0 5-5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M3 4v4h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Refresh
+            </button>
+          </div>
+          <div v-if="loadingExecs" class="empty-state"><div class="spinner"></div></div>
+          <div v-else-if="executions.length === 0" class="empty-state"><p class="empty-text">No executions yet</p></div>
+          <div v-else class="exec-rows">
+            <div
+              v-for="e in executions" :key="e.id"
+              :class="['exec-row', selectedExec?.id === e.id && 'exec-row-active']"
+              @click="selectExec(e)"
+            >
+              <div class="exec-row-top">
+                <span :class="execStatusBadge(e.status)" style="margin-right:8px">{{ e.status }}</span>
+                <span class="exec-row-id mono">{{ e.id.slice(0, 8) }}…</span>
+                <span class="exec-row-time text-muted">{{ formatDate(e.started_at) }}</span>
+              </div>
+              <div class="exec-row-wf text-muted mono">{{ e.workflow_id.slice(0, 8) }}… · {{ calcDuration(e) }}</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: log panel -->
+        <div class="exec-log-pane">
+          <div v-if="!selectedExec" class="empty-state">
+            <svg viewBox="0 0 48 48" fill="none" class="empty-icon"><rect x="8" y="8" width="32" height="32" rx="2" stroke="#9ba8b8" stroke-width="1.5"/><path d="M16 18h16M16 24h12M16 30h8" stroke="#9ba8b8" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <p class="empty-text">Select an execution</p>
+            <p class="empty-sub">Click any execution on the left to view its task log</p>
+          </div>
+          <template v-else>
+            <div class="log-header">
+              <div class="log-header-left">
+                <span :class="execStatusBadge(selectedExec.status)">{{ selectedExec.status }}</span>
+                <span class="log-id mono">{{ selectedExec.id }}</span>
+              </div>
+              <div class="log-header-right">
+                <span class="text-muted">{{ formatDate(selectedExec.started_at) }}</span>
+                <span class="text-muted">·</span>
+                <span class="text-muted">{{ calcDuration(selectedExec) }}</span>
+                <button v-if="selectedExec.status === 'running'" class="btn btn-sm btn-secondary" @click="startLogPolling">
+                  <span class="spinner-sm"></span> Live
+                </button>
+              </div>
+            </div>
+            <div v-if="selectedExec.error" class="log-error">
+              <svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2"/><path d="M8 5v4M8 11.5v.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+              {{ selectedExec.error }}
+            </div>
+            <div class="log-body" ref="logBodyEl">
+              <div v-if="!selectedExec.results?.length && !logLines.length" class="log-empty">No task output available</div>
+
+              <!-- Step results (orchestration workflows) -->
+              <template v-if="selectedExec.results?.length">
+                <div v-for="(r, i) in selectedExec.results" :key="i" class="log-step">
+                  <div class="log-step-head">
+                    <span class="log-step-num">Step {{ i + 1 }}</span>
+                    <span :class="execStatusBadge(r.status)">{{ r.status }}</span>
+                    <span v-if="r.duration_ms" class="text-muted" style="font-size:11px">{{ r.duration_ms }}ms</span>
+                  </div>
+                  <pre v-if="r.result?.output" class="log-output">{{ r.result.output }}</pre>
+                  <div v-if="r.error" class="log-step-error">{{ r.error }}</div>
+                </div>
+              </template>
+
+              <!-- Operation log lines (built-in deploy workflow) -->
+              <template v-if="logLines.length">
+                <div v-for="(line, i) in logLines" :key="i" class="log-line" :class="`log-${line.level}`">
+                  <span class="log-time">{{ line.time }}</span>
+                  <span class="log-level-badge" :class="`lvl-${line.level}`">{{ line.level.toUpperCase() }}</span>
+                  <span class="log-msg">{{ line.msg }}</span>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
       </div>
     </div>
 
@@ -765,6 +830,59 @@ async function viewExecs(w: Workflow) {
 }
 function viewExecDetail(e: Execution) { detailExec.value = e }
 
+// ── Execution log panel ───────────────────────────────────────────────────────
+
+interface LogLine { time: string; level: 'info' | 'warn' | 'error' | 'success'; msg: string }
+
+const selectedExec = ref<Execution | null>(null)
+const logLines = ref<LogLine[]>([])
+const logBodyEl = ref<HTMLElement | null>(null)
+let logPollTimer: ReturnType<typeof setInterval> | null = null
+
+async function selectExec(e: Execution) {
+  selectedExec.value = e
+  logLines.value = []
+  if (logPollTimer) { clearInterval(logPollTimer); logPollTimer = null }
+  await refreshExecDetail(e.id)
+  if (selectedExec.value?.status === 'running') {
+    logPollTimer = setInterval(() => refreshExecDetail(e.id), 3000)
+  }
+}
+
+async function refreshExecDetail(execId: string) {
+  try {
+    const data = (await axios.get(`/api/v1/workflows/executions/${execId}`)).data
+    if (selectedExec.value?.id === execId) {
+      selectedExec.value = data
+      // Build log lines from results
+      const lines: LogLine[] = []
+      const ts = (iso: string) => new Date(iso).toLocaleTimeString()
+      lines.push({ time: ts(data.started_at), level: 'info', msg: `Execution started (${data.id.slice(0,8)})` })
+      for (const r of (data.results || [])) {
+        const stepNum = (data.results.indexOf(r) + 1)
+        lines.push({ time: ts(data.started_at), level: 'info', msg: `Step ${stepNum}: starting` })
+        if (r.result?.output) {
+          for (const line of String(r.result.output).split('\n').filter(Boolean)) {
+            lines.push({ time: ts(data.started_at), level: 'info', msg: line })
+          }
+        }
+        if (r.error) lines.push({ time: ts(data.started_at), level: 'error', msg: `Step ${stepNum} error: ${r.error}` })
+        lines.push({ time: ts(data.started_at), level: r.status === 'completed' ? 'success' : 'error', msg: `Step ${stepNum}: ${r.status}` })
+      }
+      if (data.status === 'completed') lines.push({ time: ts(data.completed_at || data.started_at), level: 'success', msg: '✓ Execution completed' })
+      if (data.status === 'failed') lines.push({ time: ts(data.completed_at || data.started_at), level: 'error', msg: '✗ Execution failed' })
+      logLines.value = lines
+      if (data.status !== 'running' && logPollTimer) { clearInterval(logPollTimer); logPollTimer = null }
+    }
+  } catch { }
+}
+
+function startLogPolling() {
+  if (selectedExec.value && !logPollTimer) {
+    logPollTimer = setInterval(() => refreshExecDetail(selectedExec.value!.id), 3000)
+  }
+}
+
 function execStatusBadge(s: string) {
   const m: Record<string, string> = { completed: 'badge badge-success', running: 'badge badge-info', failed: 'badge badge-danger', pending: 'badge badge-inactive' }
   return m[s] || 'badge badge-inactive'
@@ -950,4 +1068,46 @@ function calcDuration(e: Execution) {
 .form-err { margin: 0 20px 12px; padding: 9px 12px; background: #fff5f5; border: 1px solid #fcd3d1; border-radius: 4px; font-size: 13px; color: #e2231a; }
 .spinner-sm { width: 14px; height: 14px; border: 2px solid rgba(0,0,0,0.15); border-top-color: var(--color-blue); border-radius: 50%; animation: spin 0.7s linear infinite; display: inline-block; }
 .spinner-white { border-color: rgba(255,255,255,0.3); border-top-color: #fff; }
+
+/* Executions split pane */
+.exec-pane { display: flex; flex: 1; min-height: 0; margin: 16px 28px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 6px; overflow: hidden; }
+.exec-list { width: 280px; flex-shrink: 0; border-right: 1px solid var(--color-border); display: flex; flex-direction: column; overflow: hidden; }
+.exec-list-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--color-border); background: #f8f9fb; }
+.exec-list-title { font-size: 12px; font-weight: 700; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.exec-rows { flex: 1; overflow-y: auto; }
+.exec-row { padding: 10px 12px; border-bottom: 1px solid #f0f2f5; cursor: pointer; }
+.exec-row:hover { background: #f5f7fa; }
+.exec-row-active { background: #e6f5fb !important; border-left: 3px solid var(--color-blue); }
+.exec-row-top { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+.exec-row-id { font-size: 11px; color: var(--color-text-muted); flex: 1; }
+.exec-row-time { font-size: 11px; color: var(--color-text-muted); }
+.exec-row-wf { font-size: 11px; }
+
+/* Log pane */
+.exec-log-pane { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.log-header { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--color-border); background: #f8f9fb; }
+.log-header-left { display: flex; align-items: center; gap: 10px; }
+.log-header-right { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.log-id { font-size: 11px; color: var(--color-text-muted); }
+.log-error { margin: 8px 16px; padding: 8px 12px; background: #fff5f5; border: 1px solid #fcd3d1; border-radius: 4px; font-size: 13px; color: #e2231a; }
+.log-body { flex: 1; overflow-y: auto; padding: 8px 0; background: #0d1117; font-family: 'Consolas', monospace; font-size: 12px; }
+.log-empty { padding: 20px 16px; color: #6e7681; font-size: 12px; }
+.log-line { display: flex; align-items: flex-start; gap: 8px; padding: 2px 12px; line-height: 1.5; }
+.log-line:hover { background: rgba(255,255,255,0.04); }
+.log-time { color: #484f58; flex-shrink: 0; font-size: 11px; padding-top: 1px; }
+.log-level-badge { font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 3px; flex-shrink: 0; }
+.lvl-info .log-level-badge, .log-line.log-info .log-level-badge { background: #1f6feb20; color: #58a6ff; }
+.lvl-warn .log-level-badge, .log-line.log-warn .log-level-badge { background: #b3892020; color: #d29922; }
+.lvl-error .log-level-badge, .log-line.log-error .log-level-badge { background: #e2231a20; color: #f85149; }
+.lvl-success .log-level-badge, .log-line.log-success .log-level-badge { background: #2bb57320; color: #3fb950; }
+.log-msg { color: #c9d1d9; flex: 1; word-break: break-word; }
+.log-line.log-error .log-msg { color: #f85149; }
+.log-line.log-success .log-msg { color: #3fb950; }
+.log-line.log-warn .log-msg { color: #d29922; }
+
+.log-step { padding: 10px 16px; border-bottom: 1px solid #1c2128; }
+.log-step-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.log-step-num { font-size: 11px; font-weight: 700; color: #58a6ff; }
+.log-output { background: #161b22; color: #c9d1d9; font-size: 11px; padding: 8px 10px; border-radius: 4px; margin: 0; overflow-x: auto; white-space: pre-wrap; max-height: 300px; overflow-y: auto; }
+.log-step-error { color: #f85149; font-size: 12px; padding: 4px 0; }
 </style>

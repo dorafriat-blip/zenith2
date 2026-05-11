@@ -47,6 +47,7 @@ async def upsert_entity(db: AsyncSession, data: dict[str, Any]) -> Entity:
         .on_conflict_do_update(
             index_elements=["source_adapter_id", "external_id"],
             set_={
+                "type": data["type"],
                 "name": data["name"],
                 "status": data.get("status", "unknown"),
                 "desired_state": data.get("desired_state"),

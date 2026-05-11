@@ -36,6 +36,20 @@ def _row_to_dict(e: Entity) -> dict:
     }
 
 
+@router.get("/templates")
+async def list_templates_db(
+    adapter_id: str | None = None,
+    limit: int = Query(default=200, le=1000),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    entities = await entity_service.list_entities(
+        db, entity_type="vm_template",
+        adapter_id=uuid.UUID(adapter_id) if adapter_id else None,
+        limit=limit, offset=0,
+    )
+    return [_row_to_dict(e) for e in entities]
+
+
 @router.get("/vms")
 async def list_vms(
     adapter_id: str | None = None,

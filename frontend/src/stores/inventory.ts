@@ -19,15 +19,15 @@ export interface Entity {
   last_seen_at: string
 }
 
-export type Tab = 'vms' | 'hosts' | 'storage' | 'network' | 'kubernetes' | 'backup'
-export const ALL_TABS: Tab[] = ['vms', 'hosts', 'storage', 'network', 'kubernetes', 'backup']
+export type Tab = 'vms' | 'templates' | 'hosts' | 'storage' | 'network' | 'kubernetes' | 'backup'
+export const ALL_TABS: Tab[] = ['vms', 'templates', 'hosts', 'storage', 'network', 'kubernetes', 'backup']
 
 export const useInventoryStore = defineStore('inventory', () => {
   const entities = ref<Record<Tab, Entity[]>>({
-    vms: [], hosts: [], storage: [], network: [], kubernetes: [], backup: [],
+    vms: [], templates: [], hosts: [], storage: [], network: [], kubernetes: [], backup: [],
   })
   const loading = ref<Record<Tab, boolean>>({
-    vms: false, hosts: false, storage: false, network: false, kubernetes: false, backup: false,
+    vms: false, templates: false, hosts: false, storage: false, network: false, kubernetes: false, backup: false,
   })
   const error = ref<string | null>(null)
 
@@ -45,6 +45,8 @@ export const useInventoryStore = defineStore('inventory', () => {
       switch (tab) {
         case 'vms':
           data = (await axios.get('/api/v1/inventory/vms')).data; break
+        case 'templates':
+          data = (await axios.get('/api/v1/inventory/templates')).data; break
         case 'hosts':
           data = (await axios.get('/api/v1/inventory/hosts')).data; break
         case 'storage': {

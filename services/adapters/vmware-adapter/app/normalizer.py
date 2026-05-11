@@ -54,6 +54,30 @@ def normalize_vm(vm: vim.VirtualMachine, adapter_id: uuid.UUID) -> BaseEntity:
     return entity
 
 
+def normalize_template(vm: vim.VirtualMachine, adapter_id: uuid.UUID) -> BaseEntity:
+    summary = vm.summary
+    cfg = summary.config if summary else None  # vim.vm.Summary.ConfigSummary
+
+    return BaseEntity(
+        id=uuid.uuid5(uuid.NAMESPACE_DNS, f"vmware:tpl:{adapter_id}:{vm._moId}"),
+        type=EntityType.VM_TEMPLATE,
+        external_id=vm._moId,
+        source_adapter_id=adapter_id,
+        name=cfg.name if cfg else vm._moId,
+        status=EntityStatus.ACTIVE,
+        metadata={
+            "guest_os": cfg.guestFullName if cfg else "",
+            "cpu_count": cfg.numCpu if cfg else 0,
+            "memory_mb": cfg.memorySizeMB if cfg else 0,
+            "datacenter": _get_datacenter(vm),
+            "cluster": _get_cluster(vm),
+            "datastore": _get_primary_datastore(vm),
+            "is_template": True,
+        },
+        tags=["vmware", "template"],
+    )
+
+
 def normalize_host(host: vim.HostSystem, adapter_id: uuid.UUID) -> BaseEntity:
     summary = host.summary
     hw = summary.hardware if summary else None

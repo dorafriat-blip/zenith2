@@ -90,7 +90,11 @@
       "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(f'OK: {len\\(d\\)} templates'\\) if isinstance\\(d,list\\) else print\\('ERR:', str\\(d\\)[:100]\\)\")",
       "Bash(python -c \"import sys,json; [print\\(f'  {t[\\\\\"name\\\\\"]} | {t[\\\\\"guest_os\\\\\"]} | {t[\\\\\"cpu_count\\\\\"]}vCPU {t[\\\\\"memory_mb\\\\\"]}MB'\\) for t in json.load\\(sys.stdin\\)]\")",
       "Bash(python -c \"import sys,json; [print\\(f'  {d[\\\\\"name\\\\\"]} \\({d[\\\\\"free_gb\\\\\"]} GB free\\)'\\) for d in json.load\\(sys.stdin\\)]\")",
-      "Bash(python -c \"import sys,json; [print\\(f'  {d[\\\\\"name\\\\\"]} {d[\\\\\"free_gb\\\\\"]}GB free'\\) for d in json.load\\(sys.stdin\\)]\")"
+      "Bash(python -c \"import sys,json; [print\\(f'  {d[\\\\\"name\\\\\"]} {d[\\\\\"free_gb\\\\\"]}GB free'\\) for d in json.load\\(sys.stdin\\)]\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(f'{len\\(d\\)} templates'\\); [print\\(f'  {t[\\\\\"name\\\\\"]} | {t[\\\\\"metadata\\\\\"].get\\(\\\\\"guest_os\\\\\",\\\\\"\\\\\"\\)} | {t[\\\\\"metadata\\\\\"].get\\(\\\\\"cpu_count\\\\\"\\)}vCPU'\\) for t in d]\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(f'{len\\(d\\)} templates in DB'\\); [print\\(f'  {t[\\\\\"name\\\\\"]} | {t[\\\\\"metadata\\\\\"].get\\(\\\\\"guest_os\\\\\"\\)} | {t[\\\\\"metadata\\\\\"].get\\(\\\\\"cpu_count\\\\\"\\)}vCPU {t[\\\\\"metadata\\\\\"].get\\(\\\\\"memory_mb\\\\\"\\)}MB'\\) for t in d]\")",
+      "Bash(python -c \"import sys,collections; lines=sys.stdin.readlines\\(\\); types=collections.Counter\\(l.split\\('type='\\)[1].strip\\(\\) for l in lines if 'type=' in l\\); print\\(dict\\(types\\)\\)\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(f'{len\\(d\\)} templates in inventory'\\); [print\\(f'  {t[\\\\\"name\\\\\"]} | {t[\\\\\"metadata\\\\\"].get\\(\\\\\"guest_os\\\\\"\\)} | {t[\\\\\"metadata\\\\\"].get\\(\\\\\"cpu_count\\\\\"\\)}vCPU {t[\\\\\"metadata\\\\\"].get\\(\\\\\"memory_mb\\\\\"\\)}MB'\\) for t in d]\")"
     ]
   }
 }

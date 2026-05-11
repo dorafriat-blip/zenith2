@@ -322,6 +322,7 @@ async function removeUserTag(tag: string) {
 
 const tabs = [
   { key: 'vms' as Tab,        label: 'Virtual Machines' },
+  { key: 'templates' as Tab,  label: 'VM Templates' },
   { key: 'hosts' as Tab,      label: 'Hosts' },
   { key: 'storage' as Tab,    label: 'Storage' },
   { key: 'network' as Tab,    label: 'Network' },

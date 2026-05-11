@@ -18,7 +18,7 @@ from zenith_adapter_sdk import (
 )
 
 from .vcenter_client import VCenterClient
-from .normalizer import normalize_vm, normalize_host, normalize_datastore
+from .normalizer import normalize_vm, normalize_host, normalize_datastore, normalize_template
 
 logger = structlog.get_logger()
 
@@ -31,7 +31,7 @@ class VMwareReconciler(BaseReconciler):
             # Publish updates for changed entities
             for entity in entities:
                 cached = adapter._entity_cache.get(entity.external_id)
-                if cached is None or cached.status != entity.status or cached.name != entity.name:
+                if cached is None or cached.status != entity.status or cached.name != entity.name or cached.type != entity.type:
                     event_type = EventType.ENTITY_CREATED if cached is None else EventType.ENTITY_UPDATED
                     await adapter.event_publisher.publish_entity_event(event_type, entity)
                     adapter._entity_cache[entity.external_id] = entity
@@ -85,12 +85,25 @@ class VMwareAdapter(BaseAdapter):
         loop = asyncio.get_event_loop()
         entities: list[BaseEntity] = []
 
-        vms = await loop.run_in_executor(None, self._vcenter.get_all_vms)
+        # Fetch templates separately (uses get_all_vms + config.template filter)
+        templates = await loop.run_in_executor(None, self._vcenter.get_all_templates)
+        template_morefs = {t._moId for t in templates}
+
+        # All VMs — filter out template morefs
+        all_vms = await loop.run_in_executor(None, self._vcenter.get_all_vms)
+        vms = [v for v in all_vms if v._moId not in template_morefs]
+
         for vm in vms:
             try:
                 entities.append(normalize_vm(vm, self._adapter_uuid))
             except Exception:
                 pass
+
+        for tpl in templates:
+            try:
+                entities.append(normalize_template(tpl, self._adapter_uuid))
+            except Exception as exc:
+                logger.warning("vmware.template_normalize_failed", error=str(exc), moId=tpl._moId)
 
         hosts = await loop.run_in_executor(None, self._vcenter.get_all_hosts)
         for host in hosts:
