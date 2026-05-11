@@ -654,6 +654,7 @@ async function loadExecutions() {
           _source: 'operation',
           _label: op.type,
           _type: op.type,
+          _params: op.parameters,
         }))
       : []
 
@@ -900,27 +901,45 @@ async function selectExec(e: Execution) {
 function buildOpLogLines(e: Execution) {
   const lines: LogLine[] = []
   const ts = (iso?: string) => iso ? new Date(iso).toLocaleTimeString() : '—'
-  lines.push({ time: ts(e.started_at), level: 'info', msg: `Operation: ${e._type || e._label}` })
-  lines.push({ time: ts(e.started_at), level: 'info', msg: `ID: ${e.id}` })
-  lines.push({ time: ts(e.started_at), level: 'info', msg: 'Dispatched to adapter' })
+
+  lines.push({ time: ts(e.started_at), level: 'info', msg: `▶ ${e._type || e._label}` })
+  lines.push({ time: ts(e.started_at), level: 'info', msg: `  ID: ${e.id}` })
+
+  // Show operation parameters
+  const params = (e as any)._params
+  if (params && typeof params === 'object') {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== null && v !== undefined && v !== '') {
+        lines.push({ time: ts(e.started_at), level: 'info', msg: `  ${k}: ${v}` })
+      }
+    }
+  }
+
+  lines.push({ time: ts(e.started_at), level: 'info', msg: 'Dispatched to adapter…' })
 
   if (e.status === 'completed') {
-    lines.push({ time: ts(e.completed_at), level: 'success', msg: '✓ Operation completed successfully' })
+    lines.push({ time: ts(e.completed_at), level: 'success', msg: '✓ Operation completed' })
     if (e.results?.[0]?.result?.output) {
       const out = e.results[0].result.output
       const parsed = (() => { try { return JSON.parse(out) } catch { return null } })()
-      if (parsed) {
+      if (parsed && typeof parsed === 'object') {
         for (const [k, v] of Object.entries(parsed)) {
           lines.push({ time: ts(e.completed_at), level: 'info', msg: `  ${k}: ${v}` })
         }
       } else {
-        lines.push({ time: ts(e.completed_at), level: 'info', msg: out })
+        lines.push({ time: ts(e.completed_at), level: 'info', msg: String(out) })
       }
     }
   } else if (e.status === 'failed') {
-    lines.push({ time: ts(e.completed_at), level: 'error', msg: `✗ ${e.error || 'Operation failed'}` })
+    const errMsg = e.error || 'Operation failed'
+    // Strip boilerplate HTTP error suffix for readability
+    const cleaned = errMsg
+      .replace(/\nFor more information check:.*$/s, '')
+      .replace(/Server error '5\d\d [^']+' for url '[^']+'\n?/g, '')
+      .trim()
+    lines.push({ time: ts(e.completed_at || e.started_at), level: 'error', msg: `✗ ${cleaned}` })
   } else if (e.status === 'pending') {
-    lines.push({ time: ts(e.started_at), level: 'warn', msg: 'Pending — waiting for adapter' })
+    lines.push({ time: ts(e.started_at), level: 'warn', msg: 'Pending — waiting for adapter to pick up' })
   } else {
     lines.push({ time: ts(e.started_at), level: 'info', msg: `Status: ${e.status}` })
   }

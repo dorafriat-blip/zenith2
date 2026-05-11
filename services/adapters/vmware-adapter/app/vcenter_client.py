@@ -93,6 +93,20 @@ class VCenterClient:
         container.Destroy()
         return folders
 
+    def _get_obj_by_moref(self, obj_type, moref_value: str):
+        """Retrieve a managed object by type and moref value using a container view."""
+        content = self.get_content()
+        container = content.viewManager.CreateContainerView(
+            content.rootFolder, [obj_type], True
+        )
+        result = None
+        for obj in container.view:
+            if obj._moId == moref_value:
+                result = obj
+                break
+        container.Destroy()
+        return result
+
     def clone_from_template(
         self,
         template_moref: str,
@@ -104,27 +118,40 @@ class VCenterClient:
     ) -> str:
         """Clone a VM from template. Returns new VM moref."""
         content = self.get_content()
-        template_vm = content.searchIndex.FindByManagedObjectReference(
-            vim.ManagedObjectReference(type="VirtualMachine", value=template_moref)
-        ) or vim.VirtualMachine(template_moref)
+        template_vm = self._get_obj_by_moref(vim.VirtualMachine, template_moref)
+        if not template_vm:
+            raise RuntimeError(f"Template {template_moref} not found in vCenter")
 
         # Resolve destination folder
         if folder_moref:
-            folder = content.searchIndex.FindByManagedObjectReference(
-                vim.ManagedObjectReference(type="Folder", value=folder_moref)
-            )
+            folder = self._get_obj_by_moref(vim.Folder, folder_moref)
         else:
-            folder = content.rootFolder.childEntity[0].vmFolder if content.rootFolder.childEntity else None
+            folder = None
+            for dc in content.rootFolder.childEntity:
+                if hasattr(dc, 'vmFolder'):
+                    folder = dc.vmFolder
+                    break
 
         if not folder:
             raise RuntimeError("Could not resolve destination folder")
 
-        # Build relocate spec
+        # Build relocate spec — pool is required for template clones
         relocate_spec = vim.vm.RelocateSpec()
         if datastore_moref:
-            relocate_spec.datastore = vim.ManagedObjectReference(type="Datastore", value=datastore_moref)
+            ds = self._get_obj_by_moref(vim.Datastore, datastore_moref)
+            if ds:
+                relocate_spec.datastore = ds
+
         if resource_pool_moref:
-            relocate_spec.pool = vim.ManagedObjectReference(type="ResourcePool", value=resource_pool_moref)
+            rp = self._get_obj_by_moref(vim.ResourcePool, resource_pool_moref)
+            if rp:
+                relocate_spec.pool = rp
+        else:
+            # Default: first available resource pool (required when cloning templates)
+            pools = self.get_all_resource_pools()
+            default_pool = next((p for p in pools if p.name == 'Resources'), None) or (pools[0] if pools else None)
+            if default_pool:
+                relocate_spec.pool = default_pool
 
         clone_spec = vim.vm.CloneSpec(
             location=relocate_spec,
@@ -136,7 +163,7 @@ class VCenterClient:
         self._wait_for_task(task, timeout=600)
 
         if task.info.result:
-            return task.info.result._moId
+            return getattr(task.info.result, '_moId', str(task.info.result))
         return ""
 
     def power_on_vm(self, vm_moref: str) -> None:

@@ -76,7 +76,7 @@ async def _dispatch_to_adapter(db: AsyncSession, op: Operation) -> None:
         return
 
     try:
-        async with httpx.AsyncClient(base_url=adapter.endpoint, timeout=30.0) as client:
+        async with httpx.AsyncClient(base_url=adapter.endpoint, timeout=600.0) as client:
             resp = await client.post("/operations", json={
                 "id": str(op.id),
                 "type": op.type,
@@ -86,7 +86,15 @@ async def _dispatch_to_adapter(db: AsyncSession, op: Operation) -> None:
                 "requested_by": str(op.requested_by),
                 "idempotency_key": op.idempotency_key,
             })
-            resp.raise_for_status()
+            if not resp.is_success:
+                # Extract meaningful error from adapter response body
+                try:
+                    body = resp.json()
+                    detail = body.get("detail") or body.get("message") or str(body)
+                except Exception:
+                    detail = resp.text[:500] or f"HTTP {resp.status_code}"
+                await _fail_operation(db, op, f"Adapter error ({resp.status_code}): {detail}")
+                return
             result_data = resp.json()
 
         op.status = result_data.get("status", "completed")
@@ -97,6 +105,8 @@ async def _dispatch_to_adapter(db: AsyncSession, op: Operation) -> None:
         await db.commit()
         logger.info("operation_service.dispatched", op_id=str(op.id), status=op.status)
 
+    except httpx.TimeoutException:
+        await _fail_operation(db, op, "Operation timed out — adapter did not respond within 600s")
     except Exception as exc:
         await _fail_operation(db, op, str(exc))
 

@@ -120,6 +120,7 @@ class OperationType(str, Enum):
     VM_REBOOT = "vm.reboot"
     VM_SNAPSHOT = "vm.snapshot"
     VM_RESIZE = "vm.resize"
+    VM_DEPLOY_FROM_TEMPLATE = "vm.deploy_from_template"
     HOST_MAINTENANCE_MODE = "host.maintenance_mode"
     HOST_EVACUATE = "host.evacuate"
     STORAGE_EXPAND = "storage.expand"
