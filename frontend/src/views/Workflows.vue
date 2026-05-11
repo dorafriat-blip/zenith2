@@ -262,11 +262,13 @@
               @click="selectExec(e)"
             >
               <div class="exec-row-top">
-                <span :class="execStatusBadge(e.status)" style="margin-right:8px">{{ e.status }}</span>
-                <span class="exec-row-id mono">{{ e.id.slice(0, 8) }}…</span>
+                <span :class="execStatusBadge(e.status)" style="margin-right:6px">{{ e.status }}</span>
+                <span v-if="e._source === 'operation'" class="exec-row-source-chip">op</span>
+                <span v-else class="exec-row-source-chip wf-chip">wf</span>
                 <span class="exec-row-time text-muted">{{ formatDate(e.started_at) }}</span>
               </div>
-              <div class="exec-row-wf text-muted mono">{{ e.workflow_id.slice(0, 8) }}… · {{ calcDuration(e) }}</div>
+              <div class="exec-row-label">{{ e._label || e.workflow_id.slice(0, 16) }}</div>
+              <div class="exec-row-dur text-muted">{{ calcDuration(e) }}</div>
             </div>
           </div>
         </div>
@@ -567,7 +569,19 @@ const authStore = useAuthStore()
 
 interface Script { id: string; name: string; language: string; description: string; content: string; size: number; created_at: string; updated_at: string }
 interface Workflow { id: string; name: string; description?: string; trigger_type: string; trigger_config: Record<string, any>; steps: any[]; enabled: boolean; created_at: string; updated_at: string }
-interface Execution { id: string; workflow_id: string; status: string; started_at: string; completed_at?: string; results: any[]; error?: string }
+interface Execution {
+  id: string
+  workflow_id: string
+  status: string
+  started_at: string
+  completed_at?: string
+  results: any[]
+  error?: string
+  // operation-sourced fields
+  _source?: 'workflow' | 'operation'
+  _label?: string
+  _type?: string
+}
 
 const activeTab = ref<'builtin' | 'scripts' | 'workflows' | 'executions'>('builtin')
 const scripts = ref<Script[]>([])
@@ -618,8 +632,37 @@ async function loadWorkflows() {
 
 async function loadExecutions() {
   loadingExecs.value = true
-  try { executions.value = (await axios.get('/api/v1/executions')).data }
-  catch { }
+  try {
+    const [wfExecs, ops] = await Promise.allSettled([
+      axios.get('/api/v1/executions'),
+      axios.get('/api/v1/operations?limit=50'),
+    ])
+
+    const wfList: Execution[] = wfExecs.status === 'fulfilled'
+      ? (wfExecs.value.data || []).map((e: any) => ({ ...e, _source: 'workflow', _label: 'Workflow' }))
+      : []
+
+    const opList: Execution[] = ops.status === 'fulfilled'
+      ? (ops.value.data || []).map((op: any) => ({
+          id: op.id,
+          workflow_id: op.target_adapter_id || '',
+          status: op.status === 'completed' ? 'completed' : op.status === 'failed' ? 'failed' : op.status === 'running' ? 'running' : 'pending',
+          started_at: op.created_at,
+          completed_at: op.completed_at,
+          results: op.result ? [{ status: op.status, result: { output: JSON.stringify(op.result, null, 2) }, error: op.error_message }] : [],
+          error: op.error_message,
+          _source: 'operation',
+          _label: op.type,
+          _type: op.type,
+        }))
+      : []
+
+    // Merge and sort by started_at descending
+    const all = [...wfList, ...opList].sort(
+      (a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime()
+    )
+    executions.value = all
+  } catch { }
   finally { loadingExecs.value = false }
 }
 
@@ -843,23 +886,57 @@ async function selectExec(e: Execution) {
   selectedExec.value = e
   logLines.value = []
   if (logPollTimer) { clearInterval(logPollTimer); logPollTimer = null }
+
+  if (e._source === 'operation') {
+    buildOpLogLines(e)
+    return
+  }
   await refreshExecDetail(e.id)
   if (selectedExec.value?.status === 'running') {
     logPollTimer = setInterval(() => refreshExecDetail(e.id), 3000)
   }
 }
 
+function buildOpLogLines(e: Execution) {
+  const lines: LogLine[] = []
+  const ts = (iso?: string) => iso ? new Date(iso).toLocaleTimeString() : '—'
+  lines.push({ time: ts(e.started_at), level: 'info', msg: `Operation: ${e._type || e._label}` })
+  lines.push({ time: ts(e.started_at), level: 'info', msg: `ID: ${e.id}` })
+  lines.push({ time: ts(e.started_at), level: 'info', msg: 'Dispatched to adapter' })
+
+  if (e.status === 'completed') {
+    lines.push({ time: ts(e.completed_at), level: 'success', msg: '✓ Operation completed successfully' })
+    if (e.results?.[0]?.result?.output) {
+      const out = e.results[0].result.output
+      const parsed = (() => { try { return JSON.parse(out) } catch { return null } })()
+      if (parsed) {
+        for (const [k, v] of Object.entries(parsed)) {
+          lines.push({ time: ts(e.completed_at), level: 'info', msg: `  ${k}: ${v}` })
+        }
+      } else {
+        lines.push({ time: ts(e.completed_at), level: 'info', msg: out })
+      }
+    }
+  } else if (e.status === 'failed') {
+    lines.push({ time: ts(e.completed_at), level: 'error', msg: `✗ ${e.error || 'Operation failed'}` })
+  } else if (e.status === 'pending') {
+    lines.push({ time: ts(e.started_at), level: 'warn', msg: 'Pending — waiting for adapter' })
+  } else {
+    lines.push({ time: ts(e.started_at), level: 'info', msg: `Status: ${e.status}` })
+  }
+  logLines.value = lines
+}
+
 async function refreshExecDetail(execId: string) {
   try {
     const data = (await axios.get(`/api/v1/workflows/executions/${execId}`)).data
     if (selectedExec.value?.id === execId) {
-      selectedExec.value = data
-      // Build log lines from results
+      selectedExec.value = { ...data, _source: 'workflow', _label: 'Workflow' }
       const lines: LogLine[] = []
       const ts = (iso: string) => new Date(iso).toLocaleTimeString()
       lines.push({ time: ts(data.started_at), level: 'info', msg: `Execution started (${data.id.slice(0,8)})` })
       for (const r of (data.results || [])) {
-        const stepNum = (data.results.indexOf(r) + 1)
+        const stepNum = data.results.indexOf(r) + 1
         lines.push({ time: ts(data.started_at), level: 'info', msg: `Step ${stepNum}: starting` })
         if (r.result?.output) {
           for (const line of String(r.result.output).split('\n').filter(Boolean)) {
@@ -1082,6 +1159,10 @@ function calcDuration(e: Execution) {
 .exec-row-id { font-size: 11px; color: var(--color-text-muted); flex: 1; }
 .exec-row-time { font-size: 11px; color: var(--color-text-muted); }
 .exec-row-wf { font-size: 11px; }
+.exec-row-label { font-size: 12px; font-weight: 500; color: var(--color-text); margin-bottom: 2px; word-break: break-word; }
+.exec-row-dur { font-size: 11px; }
+.exec-row-source-chip { display: inline-block; padding: 1px 5px; border-radius: 3px; font-size: 10px; font-weight: 700; background: #f0f2f5; color: #6b7a8f; margin-right: 4px; }
+.wf-chip { background: #e6f5fb; color: #0369a1; }
 
 /* Log pane */
 .exec-log-pane { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
