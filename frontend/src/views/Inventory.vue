@@ -99,13 +99,13 @@
                       <button
                         class="actions-btn"
                         :class="{ active: activeMenuId === entity.id }"
-                        @click.stop="toggleMenu(entity)"
+                        @click.stop="toggleMenu(entity, $event)"
                         title="Actions"
                       >
                         Actions
                         <svg viewBox="0 0 10 6" fill="none" class="chevron"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                       </button>
-                      <div v-if="activeMenuId === entity.id" class="actions-dropdown">
+                      <div v-if="activeMenuId === entity.id" class="actions-dropdown" :class="{ 'dropdown-up': menuOpenUpward }">
                         <button
                           v-for="op in entityOps(entity)"
                           :key="op.type"
@@ -450,14 +450,24 @@ function entityOps(e: Entity | null): OpDef[] {
 
 // Row action dropdown state
 const activeMenuId = ref<string | null>(null)
+const menuOpenUpward = ref(false)
 const opTarget = ref<Entity | null>(null)
 const opModal = ref<OpDef | null>(null)
 const opParams = reactive<Record<string, string>>({})
 const submittingOp = ref(false)
 const lastOp = ref<any>(null)
 
-function toggleMenu(entity: Entity) {
-  activeMenuId.value = activeMenuId.value === entity.id ? null : entity.id
+function toggleMenu(entity: Entity, event?: MouseEvent) {
+  if (activeMenuId.value === entity.id) {
+    activeMenuId.value = null
+    return
+  }
+  activeMenuId.value = entity.id
+  if (event?.currentTarget) {
+    const btn = event.currentTarget as HTMLElement
+    const rect = btn.getBoundingClientRect()
+    menuOpenUpward.value = rect.bottom + 160 > window.innerHeight
+  }
 }
 
 function openOpModalFor(entity: Entity, op: OpDef) {
@@ -482,7 +492,7 @@ async function submitOp() {
       type: opModal.value.type,
       target_entity_id: opTarget.value.id,
       target_adapter_id: opTarget.value.source_adapter_id,
-      parameters: { ...opParams },
+      parameters: { moref: opTarget.value.external_id, ...opParams },
       requested_by: authStore.userId ?? '00000000-0000-0000-0000-000000000000',
       reason: 'Requested from Inventory UI',
     }
@@ -534,7 +544,7 @@ async function pollOp(opId: string) {
 .filter-right { display: flex; align-items: center; gap: 10px; }
 .filter-select { height: 32px; font-size: 12px; padding: 0 8px; min-width: 140px; }
 .result-count { font-size: 12px; color: var(--color-text-muted); }
-.table-card { padding: 0; overflow: hidden; }
+.table-card { padding: 0; overflow: visible; }
 .data-table { width: 100%; border-collapse: collapse; }
 .data-table thead th { font-size: 11px; font-weight: 600; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.06em; padding: 10px 16px; background: #f8f9fb; border-bottom: 1px solid var(--color-border); text-align: left; white-space: nowrap; }
 .data-table thead th.sortable { cursor: pointer; user-select: none; }
@@ -559,7 +569,8 @@ async function pollOp(opId: string) {
 .actions-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; font-size: 12px; font-weight: 500; color: var(--color-blue); background: #f0f8fd; border: 1px solid #b8ddf0; border-radius: 4px; cursor: pointer; white-space: nowrap; }
 .actions-btn:hover, .actions-btn.active { background: #ddf0fa; border-color: var(--color-blue); }
 .chevron { width: 8px; height: 5px; }
-.actions-dropdown { position: absolute; right: 0; top: calc(100% + 4px); background: #fff; border: 1px solid var(--color-border); border-radius: 5px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); min-width: 160px; z-index: 50; overflow: hidden; }
+.actions-dropdown { position: absolute; right: 0; top: calc(100% + 4px); background: #fff; border: 1px solid var(--color-border); border-radius: 5px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); min-width: 160px; z-index: 200; overflow: hidden; }
+.actions-dropdown.dropdown-up { top: auto; bottom: calc(100% + 4px); box-shadow: 0 -4px 16px rgba(0,0,0,0.12); }
 .dropdown-item { display: block; width: 100%; padding: 8px 14px; font-size: 13px; color: var(--color-text); background: none; border: none; cursor: pointer; text-align: left; }
 .dropdown-item:hover { background: #f5f7fa; }
 .dropdown-item-danger { color: #e2231a; }

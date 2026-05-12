@@ -5,6 +5,8 @@ Event-driven via vSphere event stream + polling reconciliation fallback.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import threading
 import uuid
 from typing import Any
 
@@ -69,8 +71,14 @@ class VMwareAdapter(BaseAdapter):
             nats_password=nats_password,
             reconcile_interval=300,
         )
-        self._vcenter = VCenterClient(host, port, username, password)
+        self._vcenter = VCenterClient(host, port, username, password)  # inventory/reconciler
         self._adapter_uuid = uuid.UUID(adapter_id)
+        self._vc_host = host
+        self._vc_port = port
+        self._vc_user = username
+        self._vc_pass = password
+        # Single-thread executor: all vCenter op calls run in one dedicated thread, never shared
+        self._ops_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="vc-ops")
 
     def _create_reconciler(self, interval: int) -> VMwareReconciler:
         return VMwareReconciler(self, interval)
@@ -174,32 +182,38 @@ class VMwareAdapter(BaseAdapter):
                 error_message=str(exc),
             )
 
-    async def _dispatch_operation(self, op_type: str, moref: str, params: dict, loop) -> None:
-        if op_type == "vm.deploy_from_template":
-            template_moref = params.get("template_moref") or moref
-            vm_name = params.get("vm_name", "new-vm")
-            datastore_moref = params.get("datastore_moref") or None
-            resource_pool_moref = params.get("resource_pool_moref") or None
-            folder_moref = params.get("folder_moref") or None
-            power_on = params.get("power_on", True)
-            await loop.run_in_executor(
-                None,
-                lambda: self._vcenter.clone_from_template(
-                    template_moref, vm_name, datastore_moref, resource_pool_moref, folder_moref, power_on
-                ),
-            )
-            return
+    def _run_op_in_dedicated_thread(self, op_type: str, moref: str, params: dict) -> None:
+        """All vCenter ops run in the same dedicated thread — no stub sharing, no races."""
+        vc = VCenterClient(self._vc_host, self._vc_port, self._vc_user, self._vc_pass)
+        vc.connect()
+        try:
+            if op_type == "vm.deploy_from_template":
+                vc.clone_from_template(
+                    params.get("template_moref") or moref,
+                    params.get("vm_name", "new-vm"),
+                    params.get("datastore_moref") or None,
+                    params.get("resource_pool_moref") or None,
+                    params.get("folder_moref") or None,
+                    params.get("power_on", True),
+                )
+            elif op_type == "vm.power_on":
+                vc.power_on_vm(moref)
+            elif op_type == "vm.power_off":
+                vc.power_off_vm(moref)
+            elif op_type == "vm.reboot":
+                vc.reboot_vm(moref)
+            elif op_type == "vm.snapshot":
+                vc.create_snapshot(moref, params.get("name", "snap"))
+            else:
+                raise ValueError(f"Unsupported operation: {op_type}")
+        finally:
+            vc.disconnect()
 
-        dispatch = {
-            "vm.power_on": lambda: self._vcenter.power_on_vm(moref),
-            "vm.power_off": lambda: self._vcenter.power_off_vm(moref),
-            "vm.reboot": lambda: self._vcenter.reboot_vm(moref),
-            "vm.snapshot": lambda: self._vcenter.create_snapshot(moref, params.get("name", "snap")),
-        }
-        fn = dispatch.get(op_type)
-        if not fn:
-            raise ValueError(f"Unsupported operation: {op_type}")
-        await loop.run_in_executor(None, fn)
+    async def _dispatch_operation(self, op_type: str, moref: str, params: dict, loop) -> None:
+        await loop.run_in_executor(
+            self._ops_executor,  # dedicated single-thread executor
+            self._run_op_in_dedicated_thread, op_type, moref, params
+        )
 
     async def normalize(self, raw: Any) -> BaseEntity:
         raise NotImplementedError

@@ -1,10 +1,12 @@
 """
 pyVmomi vCenter connection pool.
 Circuit breaker wraps all vCenter API calls.
+pyVmomi SoapStubAdapter is NOT thread-safe — _lock serializes all API calls.
 """
 from __future__ import annotations
 
 import ssl
+import threading
 from typing import Any
 
 import structlog
@@ -22,53 +24,60 @@ class VCenterClient:
         self._password = password
         self._verify_ssl = verify_ssl
         self._si: Any = None  # ServiceInstance
+        self._lock = threading.Lock()  # pyVmomi stub is not thread-safe
 
     def connect(self) -> None:
-        ctx = None if self._verify_ssl else ssl._create_unverified_context()
-        self._si = SmartConnect(
-            host=self._host,
-            port=self._port,
-            user=self._username,
-            pwd=self._password,
-            sslContext=ctx,
-        )
+        with self._lock:
+            ctx = None if self._verify_ssl else ssl._create_unverified_context()
+            self._si = SmartConnect(
+                host=self._host,
+                port=self._port,
+                user=self._username,
+                pwd=self._password,
+                sslContext=ctx,
+            )
         logger.info("vcenter.connected", host=self._host)
 
     def disconnect(self) -> None:
-        if self._si:
-            Disconnect(self._si)
-            self._si = None
+        with self._lock:
+            if self._si:
+                Disconnect(self._si)
+                self._si = None
 
     def get_content(self):
-        if not self._si:
-            raise RuntimeError("Not connected to vCenter")
-        return self._si.RetrieveContent()
+        with self._lock:
+            if not self._si:
+                raise RuntimeError("Not connected to vCenter")
+            return self._si.RetrieveContent()
 
     def get_all_vms(self) -> list[vim.VirtualMachine]:
-        content = self.get_content()
-        container = content.viewManager.CreateContainerView(
-            content.rootFolder, [vim.VirtualMachine], True
-        )
-        vms = list(container.view)
-        container.Destroy()
+        with self._lock:
+            content = self._si.RetrieveContent()
+            container = content.viewManager.CreateContainerView(
+                content.rootFolder, [vim.VirtualMachine], True
+            )
+            vms = list(container.view)
+            container.Destroy()
         return vms
 
     def get_all_hosts(self) -> list[vim.HostSystem]:
-        content = self.get_content()
-        container = content.viewManager.CreateContainerView(
-            content.rootFolder, [vim.HostSystem], True
-        )
-        hosts = list(container.view)
-        container.Destroy()
+        with self._lock:
+            content = self._si.RetrieveContent()
+            container = content.viewManager.CreateContainerView(
+                content.rootFolder, [vim.HostSystem], True
+            )
+            hosts = list(container.view)
+            container.Destroy()
         return hosts
 
     def get_all_datastores(self) -> list[vim.Datastore]:
-        content = self.get_content()
-        container = content.viewManager.CreateContainerView(
-            content.rootFolder, [vim.Datastore], True
-        )
-        ds = list(container.view)
-        container.Destroy()
+        with self._lock:
+            content = self._si.RetrieveContent()
+            container = content.viewManager.CreateContainerView(
+                content.rootFolder, [vim.Datastore], True
+            )
+            ds = list(container.view)
+            container.Destroy()
         return ds
 
     def get_all_templates(self) -> list[vim.VirtualMachine]:
@@ -76,35 +85,38 @@ class VCenterClient:
         return [vm for vm in all_vms if vm.config and vm.config.template]
 
     def get_all_resource_pools(self) -> list[vim.ResourcePool]:
-        content = self.get_content()
-        container = content.viewManager.CreateContainerView(
-            content.rootFolder, [vim.ResourcePool], True
-        )
-        pools = list(container.view)
-        container.Destroy()
+        with self._lock:
+            content = self._si.RetrieveContent()
+            container = content.viewManager.CreateContainerView(
+                content.rootFolder, [vim.ResourcePool], True
+            )
+            pools = list(container.view)
+            container.Destroy()
         return pools
 
     def get_all_vm_folders(self) -> list[vim.Folder]:
-        content = self.get_content()
-        container = content.viewManager.CreateContainerView(
-            content.rootFolder, [vim.Folder], True
-        )
-        folders = [f for f in container.view if hasattr(f, "childType") and vim.VirtualMachine in f.childType]
-        container.Destroy()
+        with self._lock:
+            content = self._si.RetrieveContent()
+            container = content.viewManager.CreateContainerView(
+                content.rootFolder, [vim.Folder], True
+            )
+            folders = [f for f in container.view if hasattr(f, "childType") and vim.VirtualMachine in f.childType]
+            container.Destroy()
         return folders
 
     def _get_obj_by_moref(self, obj_type, moref_value: str):
-        """Retrieve a managed object by type and moref value using a container view."""
-        content = self.get_content()
-        container = content.viewManager.CreateContainerView(
-            content.rootFolder, [obj_type], True
-        )
-        result = None
-        for obj in container.view:
-            if obj._moId == moref_value:
-                result = obj
-                break
-        container.Destroy()
+        """Retrieve a managed object by type and moref value. Lock held for full operation."""
+        with self._lock:
+            content = self._si.RetrieveContent()
+            container = content.viewManager.CreateContainerView(
+                content.rootFolder, [obj_type], True
+            )
+            result = None
+            for obj in container.view:
+                if obj._moId == moref_value:
+                    result = obj
+                    break
+            container.Destroy()
         return result
 
     def clone_from_template(
@@ -117,35 +129,28 @@ class VCenterClient:
         power_on: bool = True,
     ) -> str:
         """Clone a VM from template. Returns new VM moref."""
-        content = self.get_content()
-        template_vm = self._get_obj_by_moref(vim.VirtualMachine, template_moref)
-        if not template_vm:
-            raise RuntimeError(f"Template {template_moref} not found in vCenter")
+        template_vm = self._ref(vim.VirtualMachine, template_moref)
 
         # Resolve destination folder
         if folder_moref:
-            folder = self._get_obj_by_moref(vim.Folder, folder_moref)
+            folder = self._ref(vim.Folder, folder_moref)
         else:
+            content = self.get_content()
             folder = None
             for dc in content.rootFolder.childEntity:
                 if hasattr(dc, 'vmFolder'):
                     folder = dc.vmFolder
                     break
-
-        if not folder:
-            raise RuntimeError("Could not resolve destination folder")
+            if not folder:
+                raise RuntimeError("Could not resolve destination folder")
 
         # Build relocate spec — pool is required for template clones
         relocate_spec = vim.vm.RelocateSpec()
         if datastore_moref:
-            ds = self._get_obj_by_moref(vim.Datastore, datastore_moref)
-            if ds:
-                relocate_spec.datastore = ds
+            relocate_spec.datastore = self._ref(vim.Datastore, datastore_moref)
 
         if resource_pool_moref:
-            rp = self._get_obj_by_moref(vim.ResourcePool, resource_pool_moref)
-            if rp:
-                relocate_spec.pool = rp
+            relocate_spec.pool = self._ref(vim.ResourcePool, resource_pool_moref)
         else:
             # Default: first available resource pool (required when cloning templates)
             pools = self.get_all_resource_pools()
@@ -167,38 +172,48 @@ class VCenterClient:
         return ""
 
     def power_on_vm(self, vm_moref: str) -> None:
-        vm = self._get_vm_by_moref(vm_moref)
+        vm = self._ref(vim.VirtualMachine, vm_moref)
         task = vm.PowerOnVM_Task()
         self._wait_for_task(task)
 
     def power_off_vm(self, vm_moref: str) -> None:
-        vm = self._get_vm_by_moref(vm_moref)
+        vm = self._ref(vim.VirtualMachine, vm_moref)
         task = vm.PowerOffVM_Task()
         self._wait_for_task(task)
 
     def reboot_vm(self, vm_moref: str) -> None:
-        vm = self._get_vm_by_moref(vm_moref)
+        vm = self._ref(vim.VirtualMachine, vm_moref)
         vm.RebootGuest()
 
     def create_snapshot(self, vm_moref: str, name: str, description: str = "") -> None:
-        vm = self._get_vm_by_moref(vm_moref)
+        vm = self._ref(vim.VirtualMachine, vm_moref)
         task = vm.CreateSnapshot_Task(
             name=name, description=description, memory=False, quiesce=True
         )
         self._wait_for_task(task)
 
+    def _ref(self, obj_type, moref: str):
+        """Build a managed object reference directly from moref + session stub. O(1), no ContainerView."""
+        with self._lock:
+            stub = self._si._stub
+        obj = obj_type(moref)
+        obj._stub = stub
+        return obj
+
     def _get_vm_by_moref(self, moref: str) -> vim.VirtualMachine:
-        content = self.get_content()
-        return content.searchIndex.FindByUuid(None, moref, True, True) or \
-               vim.VirtualMachine(moref)
+        return self._ref(vim.VirtualMachine, moref)
 
     def _wait_for_task(self, task, timeout: int = 120) -> None:
         import time
+        task_moref = task._moId  # save moref before original task ref becomes unusable
         deadline = time.time() + timeout
         while time.time() < deadline:
-            if task.info.state == vim.TaskInfo.State.success:
+            # Always rebuild ref from current session stub — avoids stale stub issues
+            task_ref = self._ref(vim.Task, task_moref)
+            info = task_ref.info
+            if info.state == vim.TaskInfo.State.success:
                 return
-            if task.info.state == vim.TaskInfo.State.error:
-                raise RuntimeError(f"vCenter task failed: {task.info.error}")
+            if info.state == vim.TaskInfo.State.error:
+                raise RuntimeError(f"vCenter task failed: {info.error}")
             time.sleep(1)
         raise TimeoutError("vCenter task timed out")

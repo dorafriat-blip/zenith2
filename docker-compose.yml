@@ -407,6 +407,11 @@ services:
       SERVICE_KEY: /certs/vmware-adapter.key
       CA_CERT: /certs/ca.crt
       PORT: "8081"
+      VCENTER_HOST: ${VCENTER_HOST:-}
+      VCENTER_PORT: ${VCENTER_PORT:-443}
+      VCENTER_USERNAME: ${VCENTER_USERNAME:-}
+      VCENTER_PASSWORD: ${VCENTER_PASSWORD:-}
+      VCENTER_VERIFY_SSL: ${VCENTER_VERIFY_SSL:-false}
     depends_on:
       core-service:
         condition: service_healthy

@@ -24,11 +24,28 @@ _adapter: VMwareAdapter | None = None
 
 async def _load_credentials() -> tuple[str, int, str, str]:
     import json as _json
+
+    # Direct env vars override everything (dev shortcut)
     host = os.environ.get("VCENTER_HOST", "")
     port = int(os.environ.get("VCENTER_PORT", "443"))
     username = os.environ.get("VCENTER_USERNAME", "")
     password = os.environ.get("VCENTER_PASSWORD", "")
+
+    if host and username and password:
+        return host, port, username, password
+
+    # Auto-discover: adapter record → config_secret_ref → vault
     secret_ref = os.environ.get("VCENTER_SECRET_REF", "")
+
+    if not secret_ref:
+        try:
+            async with httpx.AsyncClient(base_url=CORE_SERVICE_URL, timeout=10.0) as client:
+                resp = await client.get(f"/api/v1/adapters/{ADAPTER_ID}")
+                if resp.status_code == 200:
+                    secret_ref = resp.json().get("config_secret_ref", "")
+                    logger.info("vmware.discovered_secret_ref", ref=secret_ref)
+        except Exception as exc:
+            logger.warning("vmware.core_lookup_failed", error=str(exc))
 
     if secret_ref:
         try:
@@ -46,7 +63,7 @@ async def _load_credentials() -> tuple[str, int, str, str]:
             logger.warning("vmware.vault_fetch_failed", error=str(exc))
 
     if not host:
-        raise RuntimeError("VCENTER_HOST is required (set env var or store credentials in vault via VCENTER_SECRET_REF)")
+        raise RuntimeError(f"No vCenter credentials found. Register adapter via UI or set VCENTER_HOST/USERNAME/PASSWORD env vars.")
     if not username or not password:
         raise RuntimeError("VCENTER_USERNAME and VCENTER_PASSWORD are required")
 
