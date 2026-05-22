@@ -204,6 +204,18 @@ class VMwareAdapter(BaseAdapter):
                 vc.reboot_vm(moref)
             elif op_type == "vm.snapshot":
                 vc.create_snapshot(moref, params.get("name", "snap"))
+            elif op_type == "vm.resize":
+                cpu = int(params["num_cpus"]) if params.get("num_cpus") else None
+                mem = int(params["memory_mb"]) if params.get("memory_mb") else None
+                if cpu is None and mem is None:
+                    raise ValueError("vm.resize requires num_cpus or memory_mb")
+                vc.resize_vm(moref, num_cpus=cpu, memory_mb=mem)
+            elif op_type == "host.maintenance_on":
+                vc.enter_maintenance_mode(moref)
+            elif op_type == "host.maintenance_off":
+                vc.exit_maintenance_mode(moref)
+            elif op_type == "host.evacuate":
+                vc.evacuate_host(moref)
             else:
                 raise ValueError(f"Unsupported operation: {op_type}")
         finally:

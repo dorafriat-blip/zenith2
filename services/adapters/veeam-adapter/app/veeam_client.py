@@ -1,52 +1,174 @@
-"""Veeam Backup & Replication REST API client (v11+)."""
+"""Veeam Backup & Replication REST API client.
+
+Version compatibility:
+  VBR 11  → api_version="1.0-rev2"
+  VBR 12  → api_version="1.2-rev1"
+  VBR 13  → api_version="1.3-rev1"  (default)
+
+Token endpoint is always /api/oauth2/token (outside /api/v1/).
+All other endpoints live under /api/v1/.
+"""
 from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import httpx
 import structlog
 
 logger = structlog.get_logger()
 
+_EXPIRY_BUFFER = 60  # seconds before expiry to proactively refresh
+
+# Instant recovery path changed in VBR 13
+_IR_PATH_V13 = "/restore/instantRecovery/vi/vm"        # VBR 13+
+_IR_PATH_LEGACY = "/restores/instantRecovery/vSphere/vm"  # VBR 11/12
+
 
 class VeeamClient:
-    def __init__(self, host: str, username: str, password: str, verify_ssl: bool = False) -> None:
-        self._base = f"https://{host}:9419/api/v1"
-        self._auth = (username, password)
+    def __init__(
+        self,
+        host: str,
+        username: str,
+        password: str,
+        verify_ssl: bool = False,
+        api_version: str = "1.3-rev1",
+    ) -> None:
+        self._host_base = f"https://{host}:9419"
+        self._api_v1 = "/api/v1"
+        self._username = username
+        self._password = password
         self._verify = verify_ssl
+        self._api_version = api_version
         self._client: httpx.AsyncClient | None = None
         self._token: str | None = None
+        self._token_expires_at: datetime | None = None
 
     async def connect(self) -> None:
-        self._client = httpx.AsyncClient(base_url=self._base, verify=self._verify, timeout=30.0)
-        resp = await self._client.post("/token", data={
-            "grant_type": "password",
-            "username": self._auth[0],
-            "password": self._auth[1],
-        }, headers={"Content-Type": "application/x-www-form-urlencoded", "x-api-version": "1.1-rev2"})
+        self._client = httpx.AsyncClient(
+            base_url=self._host_base,
+            verify=self._verify,
+            timeout=30.0,
+            headers={"x-api-version": self._api_version},
+        )
+        await self._authenticate()
+        logger.info("veeam.connected", host=self._host_base, api_version=self._api_version)
+
+    async def _authenticate(self) -> None:
+        resp = await self._client.post(
+            "/api/oauth2/token",
+            data={"grant_type": "password", "username": self._username, "password": self._password},
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
         resp.raise_for_status()
-        self._token = resp.json()["access_token"]
-        self._client.headers.update({"Authorization": f"Bearer {self._token}", "x-api-version": "1.1-rev2"})
-        logger.info("veeam.connected", host=self._base)
+        data = resp.json()
+        self._token = data["access_token"]
+        expires_in = int(data.get("expires_in", 900))
+        self._token_expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+        self._client.headers.update({"Authorization": f"Bearer {self._token}"})
+
+    async def _ensure_authed(self) -> None:
+        if self._token_expires_at is None:
+            return
+        remaining = (self._token_expires_at - datetime.now(timezone.utc)).total_seconds()
+        if remaining < _EXPIRY_BUFFER:
+            logger.info("veeam.token_refresh")
+            await self._authenticate()
 
     async def disconnect(self) -> None:
         if self._client:
             await self._client.aclose()
 
+    # ── Inventory ─────────────────────────────────────────────────────────────
+
     async def get_jobs(self) -> list[dict]:
-        resp = await self._client.get("/jobs")
+        await self._ensure_authed()
+        resp = await self._client.get(f"{self._api_v1}/jobs")
         resp.raise_for_status()
         return resp.json().get("data", [])
 
     async def get_restore_points(self) -> list[dict]:
-        resp = await self._client.get("/restorePoints")
+        await self._ensure_authed()
+        resp = await self._client.get(f"{self._api_v1}/restorePoints")
         resp.raise_for_status()
         return resp.json().get("data", [])
 
     async def get_backup_objects(self) -> list[dict]:
-        resp = await self._client.get("/backupObjects")
+        await self._ensure_authed()
+        resp = await self._client.get(f"{self._api_v1}/backupObjects")
         resp.raise_for_status()
         return resp.json().get("data", [])
 
+    async def get_repositories(self) -> list[dict]:
+        """Best-effort — returns [] on any error, never raises."""
+        try:
+            await self._ensure_authed()
+            resp = await self._client.get(f"{self._api_v1}/backupInfrastructure/repositories")
+            if not resp.is_success:
+                return []
+            return resp.json().get("data", [])
+        except Exception:
+            return []
+
+    async def get_sessions(self, job_id: str | None = None, limit: int = 5) -> list[dict]:
+        await self._ensure_authed()
+        params: dict[str, Any] = {"limit": limit}
+        if job_id:
+            params["jobId"] = job_id
+        resp = await self._client.get(f"{self._api_v1}/sessions", params=params)
+        resp.raise_for_status()
+        return resp.json().get("data", [])
+
+    # ── Operations ────────────────────────────────────────────────────────────
+
     async def trigger_job(self, job_id: str) -> dict:
-        resp = await self._client.post(f"/jobs/{job_id}/start")
+        await self._ensure_authed()
+        resp = await self._client.post(f"{self._api_v1}/jobs/{job_id}/start")
+        resp.raise_for_status()
+        return resp.json() if resp.content else {}
+
+    async def stop_job(self, job_id: str) -> dict:
+        await self._ensure_authed()
+        resp = await self._client.post(f"{self._api_v1}/jobs/{job_id}/stop")
+        if resp.status_code == 405:
+            # VBR 11 / some builds: stop by deleting the running session
+            return await self._stop_via_session(job_id)
+        resp.raise_for_status()
+        return resp.json() if resp.content else {}
+
+    async def _stop_via_session(self, job_id: str) -> dict:
+        sessions = await self.get_sessions(job_id=job_id, limit=10)
+        for session in sessions:
+            if session.get("state") in ("Running", "InProgress", "Starting"):
+                sid = session["id"]
+                r = await self._client.delete(f"{self._api_v1}/sessions/{sid}")
+                r.raise_for_status()
+                return r.json() if r.content else {}
+        return {}  # no running session — already stopped
+
+    async def start_instant_recovery(
+        self,
+        restore_point_id: str,
+        vm_name: str,
+        datastore_id: str | None = None,
+        folder_id: str | None = None,
+        resource_pool_id: str | None = None,
+    ) -> dict:
+        await self._ensure_authed()
+        body: dict[str, Any] = {
+            "objectRestorePointId": restore_point_id,
+            "restoredVmName": vm_name,
+        }
+        if datastore_id:
+            body["restoredDatastoreId"] = datastore_id
+        if folder_id:
+            body["restoredFolderId"] = folder_id
+        if resource_pool_id:
+            body["restoredResourcePoolId"] = resource_pool_id
+
+        # Try VBR 13 path first, fall back to VBR 11/12 path on 404/405
+        resp = await self._client.post(f"{self._api_v1}{_IR_PATH_V13}", json=body)
+        if resp.status_code in (404, 405):
+            resp = await self._client.post(f"{self._api_v1}{_IR_PATH_LEGACY}", json=body)
         resp.raise_for_status()
         return resp.json()

@@ -21,9 +21,10 @@ async def lifespan(app):
     host = os.environ.get("VEEAM_HOST", "")
     username = os.environ.get("VEEAM_USERNAME", "")
     password = os.environ.get("VEEAM_PASSWORD", "")
+    api_version = os.environ.get("VEEAM_API_VERSION", "1.3-rev1")
     if not host:
         logger.warning("veeam_adapter.no_host_configured"); yield; return
-    _adapter = VeeamAdapter(ADAPTER_ID, host, username, password, NATS_URL, NATS_PASSWORD)
+    _adapter = VeeamAdapter(ADAPTER_ID, host, username, password, NATS_URL, NATS_PASSWORD, api_version=api_version)
     try:
         async with httpx.AsyncClient(base_url=CORE_SERVICE_URL, timeout=10.0) as c:
             await c.post("/api/v1/adapters", json={"id": ADAPTER_ID, "name": _adapter.name, "type": "veeam",

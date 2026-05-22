@@ -11,6 +11,7 @@
   --color-blue-light: #e6f5fb;
   --color-bg: #f5f7fa;
   --color-surface: #ffffff;
+  --color-surface-2: #f8f9fb;
   --color-border: #dde3ea;
   --color-border-light: #edf0f4;
   --color-text: #1a2332;
@@ -33,6 +34,46 @@
   --sidebar-width: 224px;
 }
 
+/* ── Dark mode ──────────────────────────────────────────────── */
+html.dark {
+  --color-bg: #111a23;
+  --color-surface: #182635;
+  --color-surface-2: #1e3044;
+  --color-border: #25394f;
+  --color-border-light: #1e3044;
+  --color-text: #d0dce8;
+  --color-text-muted: #6a8ca6;
+  --color-text-light: #3d5a72;
+  --color-blue-light: #092a3d;
+  --color-success-bg: #0a2318;
+  --color-warning-bg: #231a04;
+  --color-danger-bg: #230b0a;
+  --color-info-bg: #082535;
+  --color-degraded-bg: #231600;
+  --shadow-card: 0 1px 4px rgba(0,0,0,0.35), 0 1px 2px rgba(0,0,0,0.25);
+  --shadow-modal: 0 20px 60px rgba(0,0,0,0.7), 0 8px 24px rgba(0,0,0,0.5);
+}
+
+html.dark body { color-scheme: dark; }
+
+html.dark ::-webkit-scrollbar-thumb { background: #25394f; }
+html.dark ::-webkit-scrollbar-thumb:hover { background: #3a566e; }
+
+/* ─ Dark: components that use hardcoded values ─────────────── */
+html.dark .data-table tbody tr:hover { background: var(--color-surface-2); }
+
+html.dark .form-select {
+  background-color: var(--color-surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%236a8ca6' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  color: var(--color-text);
+  border-color: var(--color-border);
+}
+
+html.dark .form-select option { background: #182635; color: var(--color-text); }
+
+/* ── Base ───────────────────────────────────────────────────── */
 * { box-sizing: border-box; }
 
 body {
@@ -42,6 +83,7 @@ body {
   background: var(--color-bg);
   -webkit-font-smoothing: antialiased;
   margin: 0;
+  transition: background 0.2s, color 0.2s;
 }
 
 /* ── Scrollbar ──────────────────────────────────────────────── */
@@ -50,7 +92,7 @@ body {
 ::-webkit-scrollbar-thumb { background: #c5cdd7; border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: #9aa5b4; }
 
-/* ── Utility classes ────────────────────────────────────────── */
+/* ── Buttons ────────────────────────────────────────────────── */
 .btn {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 14px; border-radius: var(--radius);
@@ -65,12 +107,12 @@ body {
 }
 .btn-primary:hover:not(:disabled) { background: var(--color-blue-dark); border-color: var(--color-blue-dark); }
 .btn-secondary {
-  background: #fff; color: var(--color-text);
+  background: var(--color-surface); color: var(--color-text);
   border-color: var(--color-border);
 }
-.btn-secondary:hover:not(:disabled) { background: var(--color-bg); border-color: #b0bac6; }
+.btn-secondary:hover:not(:disabled) { background: var(--color-surface-2); border-color: var(--color-text-light); }
 .btn-danger {
-  background: #fff; color: var(--color-danger);
+  background: var(--color-surface); color: var(--color-danger);
   border-color: var(--color-danger);
 }
 .btn-danger:hover:not(:disabled) { background: var(--color-danger-bg); }
@@ -82,6 +124,7 @@ body {
 .btn-sm { padding: 4px 10px; font-size: 12px; }
 .btn-icon { padding: 6px; gap: 0; }
 
+/* ── Card ───────────────────────────────────────────────────── */
 .card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -89,21 +132,23 @@ body {
   box-shadow: var(--shadow-card);
 }
 
+/* ── Badges ─────────────────────────────────────────────────── */
 .badge {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 500;
 }
-.badge-success { color: var(--color-success); background: var(--color-success-bg); }
-.badge-warning { color: var(--color-warning); background: var(--color-warning-bg); }
-.badge-danger  { color: var(--color-danger);  background: var(--color-danger-bg);  }
-.badge-info    { color: var(--color-info);    background: var(--color-info-bg);    }
-.badge-degraded{ color: var(--color-degraded);background: var(--color-degraded-bg);}
-.badge-muted   { color: var(--color-text-muted); background: #edf0f4; }
+.badge-success  { color: var(--color-success);  background: var(--color-success-bg); }
+.badge-warning  { color: var(--color-warning);  background: var(--color-warning-bg); }
+.badge-danger   { color: var(--color-danger);   background: var(--color-danger-bg);  }
+.badge-info     { color: var(--color-info);     background: var(--color-info-bg);    }
+.badge-degraded { color: var(--color-degraded); background: var(--color-degraded-bg);}
+.badge-muted    { color: var(--color-text-muted); background: var(--color-surface-2); }
 
 .badge-dot {
   width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0;
 }
 
+/* ── Forms ──────────────────────────────────────────────────── */
 .form-label {
   display: block; font-size: 12px; font-weight: 600;
   color: var(--color-text-muted); margin-bottom: 5px; letter-spacing: 0.01em;
@@ -111,16 +156,17 @@ body {
 .form-input {
   width: 100%; padding: 7px 10px; border: 1px solid var(--color-border);
   border-radius: var(--radius); font-size: 13px; color: var(--color-text);
-  background: #fff; outline: none; transition: border-color 0.15s, box-shadow 0.15s;
+  background: var(--color-surface); outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 .form-input:focus { border-color: var(--color-blue); box-shadow: 0 0 0 3px rgba(4,159,212,0.12); }
-.form-input::placeholder { color: #b0bac6; }
-.form-input:disabled { background: var(--color-bg); color: var(--color-text-muted); }
+.form-input::placeholder { color: var(--color-text-light); }
+.form-input:disabled { background: var(--color-surface-2); color: var(--color-text-muted); }
 
 .form-select {
   width: 100%; padding: 7px 32px 7px 10px; border: 1px solid var(--color-border);
   border-radius: var(--radius); font-size: 13px; color: var(--color-text);
-  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%236b7a8f' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") right 10px center no-repeat;
+  background: var(--color-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%236b7a8f' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") right 10px center no-repeat;
   -webkit-appearance: none; appearance: none; outline: none;
   transition: border-color 0.15s, box-shadow 0.15s; cursor: pointer;
 }
@@ -129,11 +175,12 @@ body {
 .form-textarea {
   width: 100%; padding: 8px 10px; border: 1px solid var(--color-border);
   border-radius: var(--radius); font-size: 12px; font-family: 'Consolas', 'Monaco', monospace;
-  color: var(--color-text); background: #fff; outline: none; resize: vertical;
+  color: var(--color-text); background: var(--color-surface); outline: none; resize: vertical;
   transition: border-color 0.15s;
 }
 .form-textarea:focus { border-color: var(--color-blue); box-shadow: 0 0 0 3px rgba(4,159,212,0.12); }
 
+/* ── Table ──────────────────────────────────────────────────── */
 .data-table {
   width: 100%; border-collapse: collapse; font-size: 13px;
 }
@@ -141,16 +188,17 @@ body {
   text-align: left; padding: 10px 14px;
   font-size: 11px; font-weight: 600; color: var(--color-text-muted);
   letter-spacing: 0.04em; text-transform: uppercase;
-  background: #f8f9fb; border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-2); border-bottom: 1px solid var(--color-border);
   white-space: nowrap; user-select: none;
 }
 .data-table td {
   padding: 10px 14px; border-bottom: 1px solid var(--color-border-light);
   color: var(--color-text); vertical-align: middle;
 }
-.data-table tbody tr:hover { background: #f8fbfd; }
+.data-table tbody tr:hover { background: var(--color-surface-2); }
 .data-table tbody tr:last-child td { border-bottom: none; }
 
+/* ── Progress ───────────────────────────────────────────────── */
 .progress-bar {
   height: 6px; background: var(--color-border-light); border-radius: 3px; overflow: hidden;
 }
@@ -166,7 +214,7 @@ body {
 .toast {
   display: flex; align-items: flex-start; gap: 10px;
   padding: 12px 16px; border-radius: var(--radius);
-  background: #fff; border: 1px solid var(--color-border);
+  background: var(--color-surface); border: 1px solid var(--color-border);
   box-shadow: var(--shadow-modal);
   pointer-events: all; max-width: 380px;
   animation: toastIn 0.2s ease;
@@ -207,12 +255,12 @@ body {
   font-size: 12px; font-weight: 700; flex-shrink: 0;
   transition: all 0.2s;
 }
-.step-circle-active { background: var(--color-blue); color: #fff; }
-.step-circle-done { background: var(--color-success); color: #fff; }
-.step-circle-pending { background: var(--color-border); color: var(--color-text-muted); }
+.step-circle-active  { background: var(--color-blue);    color: #fff; }
+.step-circle-done    { background: var(--color-success); color: #fff; }
+.step-circle-pending { background: var(--color-border);  color: var(--color-text-muted); }
 .step-label { font-size: 12px; font-weight: 600; white-space: nowrap; }
-.step-label-active { color: var(--color-blue); }
-.step-label-done { color: var(--color-success); }
+.step-label-active  { color: var(--color-blue); }
+.step-label-done    { color: var(--color-success); }
 .step-label-pending { color: var(--color-text-muted); }
-.step-line { flex: 1; height: 1px; background: var(--color-border); min-width: 24px; }
+.step-line      { flex: 1; height: 1px; background: var(--color-border); min-width: 24px; }
 .step-line-done { background: var(--color-success); }

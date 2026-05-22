@@ -82,6 +82,7 @@ class AdapterType(str, Enum):
     VEEAM = "veeam"
     K10 = "k10"
     COMMVAULT = "commvault"
+    PHYSICAL = "physical"
 
 
 # ── Events ────────────────────────────────────────────────────────────────────
@@ -132,6 +133,8 @@ class OperationType(str, Enum):
     K8S_RESTART_POD = "k8s.restart_pod"
     K8S_DRAIN_NODE = "k8s.drain_node"
     PHYSICAL_POWER_CYCLE = "physical.power_cycle"
+    PHYSICAL_POWER_ON = "physical.power_on"
+    PHYSICAL_POWER_OFF = "physical.power_off"
     PHYSICAL_HEALTH_CHECK = "physical.health_check"
     NETWORK_VLAN_ASSIGN = "network.vlan_assign"
     NETWORK_PORT_ENABLE = "network.port_enable"

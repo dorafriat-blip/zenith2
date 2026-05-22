@@ -79,6 +79,32 @@ class ONTAPClient:
         resp.raise_for_status()
         return resp.json().get("records", [])
 
+    async def get_igroups(self, svm_name: str | None = None) -> list[dict]:
+        params = "fields=uuid,name,svm&return_records=true&max_records=1000"
+        if svm_name:
+            params += f"&svm.name={svm_name}"
+        resp = await self._client.get(f"/protocols/san/igroups?{params}")
+        resp.raise_for_status()
+        return resp.json().get("records", [])
+
+    async def map_lun(self, lun_uuid: str, igroup_name: str, svm_name: str) -> None:
+        body = {
+            "lun": {"uuid": lun_uuid},
+            "igroup": {"name": igroup_name, "svm": {"name": svm_name}},
+        }
+        resp = await self._client.post("/protocols/san/lun-maps", json=body)
+        resp.raise_for_status()
+
+    async def unmap_lun(self, lun_uuid: str, igroup_name: str, svm_name: str) -> None:
+        # Find igroup UUID by name+svm
+        igroups = await self.get_igroups(svm_name)
+        igroup = next((ig for ig in igroups if ig.get("name") == igroup_name), None)
+        if not igroup:
+            raise ValueError(f"igroup {igroup_name!r} not found in SVM {svm_name!r}")
+        igroup_uuid = igroup["uuid"]
+        resp = await self._client.delete(f"/protocols/san/lun-maps/{igroup_uuid}/{lun_uuid}")
+        resp.raise_for_status()
+
     async def get_perf_metrics(self, volume_uuid: str, duration: str = "PT5M") -> dict:
         resp = await self._client.get(
             f"/storage/volumes/{volume_uuid}/metrics",

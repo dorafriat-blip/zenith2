@@ -31,7 +31,8 @@ def normalize_device(facts: dict, host: str, device_type: str, adapter_id: uuid.
 
 
 def normalize_interfaces(
-    interfaces: dict, device_hostname: str, device_id: uuid.UUID, adapter_id: uuid.UUID
+    interfaces: dict, device_hostname: str, device_id: uuid.UUID, adapter_id: uuid.UUID,
+    mgmt_ip: str = "",
 ) -> list[BaseEntity]:
     entities = []
     for iface_name, iface_data in interfaces.items():
@@ -58,6 +59,7 @@ def normalize_interfaces(
                 "mtu": iface_data.get("mtu", 0),
                 "last_flapped": iface_data.get("last_flapped", -1),
                 "device_id": str(device_id),
+                "mgmt_ip": mgmt_ip,
             },
             tags=["network", "port"],
         )

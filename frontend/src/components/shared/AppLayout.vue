@@ -89,7 +89,7 @@
       <header class="topbar">
         <div class="breadcrumb">
           <span class="bc-root">Zenith</span>
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 2l4 4-4 4" stroke="#dde3ea" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 2l4 4-4 4" stroke="var(--color-border)" stroke-width="1.5" stroke-linecap="round"/></svg>
           <span class="bc-page">{{ pageTitle }}</span>
         </div>
         <div class="topbar-right">
@@ -101,6 +101,12 @@
             <div class="status-dot"></div>
             {{ allOk ? 'All Systems Operational' : 'Degraded' }}
           </div>
+          <button class="theme-btn" @click="toggleDark" :title="isDark ? 'Light mode' : 'Dark mode'">
+            <!-- Moon -->
+            <svg v-if="!isDark" viewBox="0 0 20 20" fill="none"><path d="M17.293 13.293A8 8 0 016.707 2.707a8.001 8.001 0 1010.586 10.586z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <!-- Sun -->
+            <svg v-else viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="4" stroke="currentColor" stroke-width="1.5"/><path d="M10 2v1.5M10 16.5V18M2 10h1.5M16.5 10H18M4.22 4.22l1.06 1.06M14.72 14.72l1.06 1.06M4.22 15.78l1.06-1.06M14.72 5.28l1.06-1.06" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </button>
         </div>
       </header>
       <main class="page-main"><slot /></main>
@@ -113,11 +119,13 @@ import { computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useAdaptersStore } from '@/stores/adapters'
+import { useTheme } from '@/composables/useTheme'
 
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 const adapterStore = useAdaptersStore()
+const { isDark, toggleDark } = useTheme()
 
 const TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard', '/inventory': 'Inventory', '/adapters': 'Adapters',
@@ -155,17 +163,20 @@ function logout() { authStore.logout(); router.push('/login') }
 .logout-btn { width:100%; display:flex; align-items:center; justify-content:center; gap:6px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.1); color:rgba(255,255,255,0.5); padding:6px; border-radius:4px; cursor:pointer; font-size:11px; transition:all 0.12s; }
 .logout-btn svg { width:14px; height:14px; }
 .logout-btn:hover { color:#fff; background:rgba(255,255,255,0.12); }
-.main-area { flex:1; min-width:0; display:flex; flex-direction:column; background:#f5f7fa; overflow:hidden; }
-.topbar { height:44px; background:#fff; border-bottom:1px solid #dde3ea; display:flex; align-items:center; justify-content:space-between; padding:0 24px; position:sticky; top:0; z-index:10; flex-shrink:0; }
+.main-area { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--color-bg); overflow:hidden; transition:background 0.2s; }
+.topbar { height:44px; background:var(--color-surface); border-bottom:1px solid var(--color-border); display:flex; align-items:center; justify-content:space-between; padding:0 24px; position:sticky; top:0; z-index:10; flex-shrink:0; transition:background 0.2s, border-color 0.2s; }
 .breadcrumb { display:flex; align-items:center; gap:6px; font-size:13px; }
-.bc-root { color:#6b7a8f; }
-.bc-page { color:#1a2332; font-weight:600; }
+.bc-root { color:var(--color-text-muted); }
+.bc-page { color:var(--color-text); font-weight:600; }
 .topbar-right { display:flex; align-items:center; gap:10px; }
-.alert-chip { display:flex; align-items:center; gap:4px; font-size:12px; color:#e2231a; font-weight:500; background:#fdecea; padding:3px 10px; border-radius:12px; }
+.alert-chip { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--color-danger); font-weight:500; background:var(--color-danger-bg); padding:3px 10px; border-radius:12px; }
 .alert-chip svg { width:13px; height:13px; }
 .status-chip { display:flex; align-items:center; gap:6px; font-size:12px; font-weight:500; padding:3px 10px; border-radius:12px; }
-.status-ok { color:#2bb573; background:#edf8f3; }
-.status-warn { color:#f5a623; background:#fef8ee; }
+.status-ok { color:var(--color-success); background:var(--color-success-bg); }
+.status-warn { color:var(--color-warning); background:var(--color-warning-bg); }
 .status-dot { width:6px; height:6px; border-radius:50%; background:currentColor; }
+.theme-btn { display:flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:6px; border:1px solid var(--color-border); background:var(--color-surface); color:var(--color-text-muted); cursor:pointer; transition:all 0.15s; flex-shrink:0; }
+.theme-btn svg { width:15px; height:15px; }
+.theme-btn:hover { background:var(--color-surface-2); color:var(--color-text); border-color:var(--color-text-light); }
 .page-main { flex:1; padding:24px; overflow-y:auto; min-height:0; }
 </style>

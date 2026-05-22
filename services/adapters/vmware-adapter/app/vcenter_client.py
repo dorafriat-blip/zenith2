@@ -192,6 +192,42 @@ class VCenterClient:
         )
         self._wait_for_task(task)
 
+    def enter_maintenance_mode(self, host_moref: str, timeout: int = 300) -> None:
+        host = self._ref(vim.HostSystem, host_moref)
+        task = host.EnterMaintenanceMode_Task(
+            timeout=timeout,
+            evacuatePoweredOffVms=True,
+            maintenanceSpec=vim.host.MaintenanceSpec(),
+        )
+        self._wait_for_task(task, timeout=timeout + 60)
+
+    def exit_maintenance_mode(self, host_moref: str, timeout: int = 60) -> None:
+        host = self._ref(vim.HostSystem, host_moref)
+        task = host.ExitMaintenanceMode_Task(timeout=timeout)
+        self._wait_for_task(task)
+
+    def evacuate_host(self, host_moref: str, timeout: int = 600) -> None:
+        """Evacuate all powered-on VMs via DRS by entering maintenance mode."""
+        host = self._ref(vim.HostSystem, host_moref)
+        spec = vim.host.MaintenanceSpec()
+        task = host.EnterMaintenanceMode_Task(
+            timeout=timeout,
+            evacuatePoweredOffVms=True,
+            maintenanceSpec=spec,
+        )
+        self._wait_for_task(task, timeout=timeout + 60)
+
+    def resize_vm(self, vm_moref: str, num_cpus: int | None = None, memory_mb: int | None = None) -> None:
+        vm = self._ref(vim.VirtualMachine, vm_moref)
+        spec = vim.vm.ConfigSpec()
+        if num_cpus is not None:
+            spec.numCPUs = num_cpus
+            spec.numCoresPerSocket = 1
+        if memory_mb is not None:
+            spec.memoryMB = memory_mb
+        task = vm.ReconfigVM_Task(spec=spec)
+        self._wait_for_task(task)
+
     def _ref(self, obj_type, moref: str):
         """Build a managed object reference directly from moref + session stub. O(1), no ContainerView."""
         with self._lock:

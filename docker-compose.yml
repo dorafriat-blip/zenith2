@@ -558,3 +558,28 @@ services:
         condition: service_healthy
     profiles:
       - adapters
+
+  physical-server-adapter:
+    <<: [*common, *mtls]
+    build:
+      context: .
+      dockerfile: services/adapters/physical-server-adapter/Dockerfile
+    image: zenith/adapter-physical:${VERSION:-latest}
+    environment:
+      ADAPTER_ID: ${PHYSICAL_ADAPTER_ID}
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_PASSWORD:-zenith_nats_pass}
+      CORE_SERVICE_URL: http://core-service:8001
+      VAULT_SERVICE_URL: http://vault-service:8003
+      METRICS_PORT: "9098"
+      SERVICE_CERT: /certs/physical-server-adapter.crt
+      SERVICE_KEY: /certs/physical-server-adapter.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8088"
+      # JSON array: [{"name":"srv01","host":"192.168.1.10","username":"admin","password":"pass"}]
+      PHYSICAL_DEVICES: ${PHYSICAL_DEVICES:-[]}
+    depends_on:
+      core-service:
+        condition: service_healthy
+    profiles:
+      - adapters

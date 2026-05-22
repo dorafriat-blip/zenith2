@@ -105,7 +105,7 @@ class NetworkAdapter(BaseAdapter):
                 device_entity = normalize_device(facts, host, driver.config.device_type, self._adapter_uuid)
                 entities.append(device_entity)
 
-                port_entities = normalize_interfaces(ifaces, facts.get("hostname", host), device_entity.id, self._adapter_uuid)
+                port_entities = normalize_interfaces(ifaces, facts.get("hostname", host), device_entity.id, self._adapter_uuid, mgmt_ip=host)
                 entities.extend(port_entities)
 
                 vlan_entities = normalize_vlans(vlans, facts.get("hostname", host), device_entity.id, self._adapter_uuid)

@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import './assets/main.css'
+import './composables/useTheme' // apply saved theme class before first render
 
 const app = createApp(App)
 app.use(createPinia())

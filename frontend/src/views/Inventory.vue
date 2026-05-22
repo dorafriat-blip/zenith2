@@ -430,21 +430,77 @@ const VM_OPS: OpDef[] = [
   { type: 'vm.power_on',  label: 'Power On' },
   { type: 'vm.power_off', label: 'Power Off', danger: true },
   { type: 'vm.reboot',    label: 'Reboot',    danger: true },
-  { type: 'vm.snapshot',  label: 'Snapshot',  params: { snapshot_name: { label: 'Snapshot Name', placeholder: 'e.g. pre-upgrade' } } },
+  { type: 'vm.snapshot',  label: 'Snapshot',  params: { name: { label: 'Snapshot Name', placeholder: 'e.g. pre-upgrade' } } },
+  { type: 'vm.resize',    label: 'Resize',    params: {
+    num_cpus:  { label: 'vCPUs (leave blank to keep)', placeholder: 'e.g. 4' },
+    memory_mb: { label: 'Memory MB (leave blank to keep)', placeholder: 'e.g. 8192' },
+  }},
 ]
 const HOST_OPS: OpDef[] = [
   { type: 'host.maintenance_on',  label: 'Enter Maintenance', danger: true },
   { type: 'host.maintenance_off', label: 'Exit Maintenance' },
+  { type: 'host.evacuate',        label: 'Evacuate Workloads', danger: true },
 ]
 const K8S_OPS: OpDef[] = [
-  { type: 'k8s.drain_node', label: 'Drain Node', danger: true },
+  { type: 'k8s.drain_node',   label: 'Drain Node',      danger: true },
+  { type: 'k8s.scale',        label: 'Scale Deployment', params: {
+    name:      { label: 'Deployment Name', placeholder: 'e.g. my-app' },
+    namespace: { label: 'Namespace',       placeholder: 'default' },
+    replicas:  { label: 'Replicas',        placeholder: '3' },
+  }},
+  { type: 'k8s.restart_pod', label: 'Restart Pod', danger: true, params: {
+    name:      { label: 'Pod Name',  placeholder: 'e.g. my-pod-abc12' },
+    namespace: { label: 'Namespace', placeholder: 'default' },
+  }},
+]
+const NETWORK_DEVICE_OPS: OpDef[] = [
+  { type: 'network.config_push', label: 'Push Config', params: {
+    host:         { label: 'Device IP / Host', placeholder: 'e.g. 10.0.0.1' },
+    config_lines: { label: 'Config (comma-separated lines)', placeholder: 'interface Gi0/1, no shutdown' },
+  }},
+]
+const PORT_OPS: OpDef[] = [
+  { type: 'network.port_enable',  label: 'Enable Port' },
+  { type: 'network.port_disable', label: 'Disable Port', danger: true },
+  { type: 'network.vlan_assign',  label: 'Assign VLAN', params: {
+    vlan_id: { label: 'VLAN ID', placeholder: 'e.g. 100' },
+  }},
+]
+const STORAGE_OPS: OpDef[] = [
+  { type: 'storage.expand',   label: 'Expand Volume', params: {
+    size_gb: { label: 'New Size GB', placeholder: 'e.g. 500' },
+  }},
+  { type: 'storage.snapshot', label: 'Snapshot', params: {
+    name: { label: 'Snapshot Name', placeholder: 'e.g. pre-upgrade' },
+  }},
+]
+const LUN_OPS: OpDef[] = [
+  { type: 'storage.attach', label: 'Attach (Map to iGroup)', params: {
+    igroup_name: { label: 'iGroup Name', placeholder: 'e.g. host-igroup-01' },
+    svm_name:    { label: 'SVM Name',    placeholder: 'e.g. svm_prod' },
+  }},
+  { type: 'storage.detach', label: 'Detach (Unmap)', danger: true, params: {
+    igroup_name: { label: 'iGroup Name', placeholder: 'e.g. host-igroup-01' },
+    svm_name:    { label: 'SVM Name',    placeholder: 'e.g. svm_prod' },
+  }},
+]
+const PHYSICAL_OPS: OpDef[] = [
+  { type: 'physical.power_on',     label: 'Power On' },
+  { type: 'physical.power_off',    label: 'Power Off',    danger: true },
+  { type: 'physical.power_cycle',  label: 'Power Cycle',  danger: true },
+  { type: 'physical.health_check', label: 'Health Check' },
 ]
 
 function entityOps(e: Entity | null): OpDef[] {
   if (!e) return []
   if (e.type === 'virtual_machine') return VM_OPS
-  if (e.type === 'host') return HOST_OPS
+  if (e.type === 'host')            return HOST_OPS
   if (e.type === 'kubernetes_node') return K8S_OPS
+  if (e.type === 'network_device')  return NETWORK_DEVICE_OPS
+  if (e.type === 'port')            return PORT_OPS
+  if (e.type === 'volume')          return STORAGE_OPS
+  if (e.type === 'lun')             return LUN_OPS
+  if (e.type === 'physical_server') return PHYSICAL_OPS
   return []
 }
 
@@ -476,6 +532,11 @@ function openOpModalFor(entity: Entity, op: OpDef) {
   opModal.value = op
   Object.keys(opParams).forEach(k => delete opParams[k])
   if (op.params) Object.keys(op.params).forEach(k => { opParams[k] = '' })
+  // Pre-fill known params from entity metadata
+  const m = (entity as any).metadata || {}
+  if ('host' in opParams)      opParams.host      = m.mgmt_ip   || m.bmc_host || ''
+  if ('interface' in opParams) opParams.interface  = m.interface_name || ''
+  if ('bmc_host' in opParams)  opParams.bmc_host  = m.bmc_host  || ''
 }
 
 // Close dropdown when clicking outside
@@ -492,7 +553,15 @@ async function submitOp() {
       type: opModal.value.type,
       target_entity_id: opTarget.value.id,
       target_adapter_id: opTarget.value.source_adapter_id,
-      parameters: { moref: opTarget.value.external_id, ...opParams },
+      parameters: {
+        moref:     opTarget.value.external_id,
+        source_id: opTarget.value.external_id,
+        // auto-inject network params from entity metadata for port/device ops
+        ...((opTarget.value as any).metadata?.mgmt_ip    ? { host: (opTarget.value as any).metadata.mgmt_ip }      : {}),
+        ...((opTarget.value as any).metadata?.interface_name ? { interface: (opTarget.value as any).metadata.interface_name } : {}),
+        ...((opTarget.value as any).metadata?.bmc_host   ? { bmc_host: (opTarget.value as any).metadata.bmc_host } : {}),
+        ...opParams,
+      },
       requested_by: authStore.userId ?? '00000000-0000-0000-0000-000000000000',
       reason: 'Requested from Inventory UI',
     }

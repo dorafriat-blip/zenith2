@@ -171,6 +171,44 @@
             <div v-if="(selectedJob || selectedRP)!.all_tags?.length" class="tag-wrap">
               <span v-for="t in (selectedJob || selectedRP)!.all_tags" :key="t" class="tag-chip">{{ t }}</span>
             </div>
+
+            <!-- Job actions -->
+            <template v-if="selectedJob">
+              <div class="section-label">Actions</div>
+              <div class="action-row">
+                <button class="btn btn-sm btn-secondary" :disabled="opLoading" @click="submitBackupOp('backup.trigger', selectedJob!)">
+                  <span v-if="opLoading && opLoadingType === 'backup.trigger'" class="spinner-xs"></span>
+                  Run Now
+                </button>
+                <button class="btn btn-sm btn-secondary btn-danger-soft" :disabled="opLoading" @click="submitBackupOp('backup.stop', selectedJob!)">
+                  <span v-if="opLoading && opLoadingType === 'backup.stop'" class="spinner-xs"></span>
+                  Stop
+                </button>
+              </div>
+              <div v-if="opResult" :class="['op-feedback', opResult.status === 'completed' ? 'op-ok' : 'op-err']">
+                {{ opResult.status === 'completed' ? 'Operation accepted' : (opResult.error_message || 'Operation failed') }}
+              </div>
+              <div v-if="opError" class="op-feedback op-err">{{ opError }}</div>
+            </template>
+
+            <!-- Restore point actions -->
+            <template v-if="selectedRP">
+              <div class="section-label">Actions</div>
+              <div class="ir-form">
+                <label class="ir-label">New VM Name</label>
+                <input v-model="irVmName" type="text" class="ir-input" placeholder="e.g. recovered-vm-01" />
+              </div>
+              <div class="action-row" style="margin-top:8px">
+                <button class="btn btn-sm btn-secondary" :disabled="opLoading || !irVmName.trim()" @click="submitInstantRecovery">
+                  <span v-if="opLoading" class="spinner-xs"></span>
+                  Instant Recovery
+                </button>
+              </div>
+              <div v-if="opResult" :class="['op-feedback', opResult.status === 'completed' ? 'op-ok' : 'op-err']">
+                {{ opResult.status === 'completed' ? 'Instant recovery started' : (opResult.error_message || 'Failed') }}
+              </div>
+              <div v-if="opError" class="op-feedback op-err">{{ opError }}</div>
+            </template>
           </div>
         </div>
       </div>
@@ -179,11 +217,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import AppLayout from '@/components/shared/AppLayout.vue'
-import axios from 'axios'
+import client from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 
-interface Entity { id: string; name: string; type: string; status: string; metadata: Record<string, any>; type_data: Record<string, any>; all_tags: string[]; source_adapter_id: string; created_at: string }
+interface Entity { id: string; name: string; type: string; status: string; external_id: string; metadata: Record<string, any>; type_data: Record<string, any>; all_tags: string[]; source_adapter_id: string; created_at: string }
+
+const authStore = useAuthStore()
 
 const jobs = ref<Entity[]>([])
 const restorePoints = ref<Entity[]>([])
@@ -203,6 +244,19 @@ const pageSize = 25
 
 const selectedJob = ref<Entity | null>(null)
 const selectedRP = ref<Entity | null>(null)
+
+// Operation state
+const opLoading = ref(false)
+const opLoadingType = ref('')
+const opResult = ref<any>(null)
+const opError = ref('')
+const irVmName = ref('')
+
+watch([selectedJob, selectedRP], () => {
+  opResult.value = null
+  opError.value = ''
+  irVmName.value = ''
+})
 
 const activeJobs = computed(() => jobs.value.filter(j => j.status === 'active').length)
 const failedJobs = computed(() => jobs.value.filter(j => j.status === 'error').length)
@@ -245,10 +299,60 @@ const paginatedRPs = computed(() => {
 
 async function loadAll() {
   loadingJobs.value = true; loadingRPs.value = true
-  try { jobs.value = (await axios.get('/api/v1/inventory/backup/jobs')).data } catch { }
+  try { jobs.value = (await client.get('/inventory/backup/jobs')).data } catch { }
   finally { loadingJobs.value = false }
-  try { restorePoints.value = (await axios.get('/api/v1/inventory/backup/restore-points')).data } catch { }
+  try { restorePoints.value = (await client.get('/inventory/backup/restore-points')).data } catch { }
   finally { loadingRPs.value = false }
+}
+
+async function submitBackupOp(type: string, entity: Entity) {
+  opLoading.value = true
+  opLoadingType.value = type
+  opResult.value = null
+  opError.value = ''
+  try {
+    const r = await client.post('/operations', {
+      type,
+      target_entity_id: entity.id,
+      target_adapter_id: entity.source_adapter_id,
+      parameters: { source_id: entity.external_id ?? '' },
+      requested_by: authStore.userId ?? '00000000-0000-0000-0000-000000000000',
+      reason: 'Requested from Backup UI',
+    })
+    opResult.value = r.data
+  } catch (e: any) {
+    opError.value = e.response?.data?.detail || e.message || 'Request failed'
+  } finally {
+    opLoading.value = false
+    opLoadingType.value = ''
+  }
+}
+
+async function submitInstantRecovery() {
+  if (!selectedRP.value || !irVmName.value.trim()) return
+  opLoading.value = true
+  opLoadingType.value = 'backup.instant_recovery'
+  opResult.value = null
+  opError.value = ''
+  try {
+    const r = await client.post('/operations', {
+      type: 'backup.instant_recovery',
+      target_entity_id: selectedRP.value.id,
+      target_adapter_id: selectedRP.value.source_adapter_id,
+      parameters: {
+        source_id: selectedRP.value.external_id ?? '',
+        vm_name: irVmName.value.trim(),
+      },
+      requested_by: authStore.userId ?? '00000000-0000-0000-0000-000000000000',
+      reason: 'Instant recovery from Backup UI',
+    })
+    opResult.value = r.data
+  } catch (e: any) {
+    opError.value = e.response?.data?.detail || e.message || 'Request failed'
+  } finally {
+    opLoading.value = false
+    opLoadingType.value = ''
+  }
 }
 
 onMounted(loadAll)
@@ -358,5 +462,19 @@ function identityFields(e: Entity | null) {
 .modal-close { background: none; border: none; font-size: 16px; color: var(--color-text-muted); cursor: pointer; padding: 2px 6px; border-radius: 3px; }
 .modal-close:hover { background: #f0f2f5; }
 .spinner { width: 20px; height: 20px; border: 2px solid var(--color-border); border-top-color: var(--color-blue); border-radius: 50%; animation: spin 0.7s linear infinite; }
+.spinner-xs { width: 11px; height: 11px; border: 2px solid rgba(0,0,0,0.15); border-top-color: currentColor; border-radius: 50%; animation: spin 0.6s linear infinite; display: inline-block; vertical-align: middle; margin-right: 4px; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+.action-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.btn-danger-soft { color: #b91c1c !important; border-color: #fca5a5 !important; }
+.btn-danger-soft:hover:not(:disabled) { background: #fef2f2 !important; }
+
+.ir-form { margin-top: 4px; }
+.ir-label { display: block; font-size: 12px; font-weight: 600; color: var(--color-text-muted); margin-bottom: 4px; }
+.ir-input { width: 100%; padding: 6px 10px; font-size: 13px; border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text); background: #fff; box-sizing: border-box; }
+.ir-input:focus { outline: none; border-color: var(--color-blue); }
+
+.op-feedback { margin-top: 10px; padding: 8px 12px; border-radius: 4px; font-size: 12px; }
+.op-ok  { background: #e8f8f1; color: #1a7a4a; }
+.op-err { background: #fce9e8; color: #b91c1c; }
 </style>

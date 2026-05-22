@@ -196,6 +196,20 @@ class NetAppAdapter(BaseAdapter):
             if not snapshot_uuid:
                 raise ValueError("snapshot_uuid required for restore")
             await self._ontap.restore_snapshot(vol_uuid, snapshot_uuid)
+        elif op.type == "storage.attach":
+            lun_uuid = params.get("source_id") or params.get("lun_uuid") or str(op.target_entity_id)
+            igroup = params.get("igroup_name")
+            svm = params.get("svm_name")
+            if not igroup or not svm:
+                raise ValueError("igroup_name and svm_name required for attach")
+            await self._ontap.map_lun(lun_uuid, igroup, svm)
+        elif op.type == "storage.detach":
+            lun_uuid = params.get("source_id") or params.get("lun_uuid") or str(op.target_entity_id)
+            igroup = params.get("igroup_name")
+            svm = params.get("svm_name")
+            if not igroup or not svm:
+                raise ValueError("igroup_name and svm_name required for detach")
+            await self._ontap.unmap_lun(lun_uuid, igroup, svm)
         else:
             raise ValueError(f"Unsupported operation: {op.type}")
 
