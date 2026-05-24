@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import uuid
 
+import httpx
+import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +20,57 @@ from ..services.container_launcher import (
 )
 from ..services.connectivity_test import test_connection
 
+logger = structlog.get_logger()
+
 router = APIRouter(prefix="/adapters", tags=["adapters"])
+
+VAULT_SERVICE_URL = os.environ.get("VAULT_SERVICE_URL", "http://vault-service:8003")
+
+
+def _secret_name(adapter_id: str) -> str:
+    return f"adapter/{adapter_id}/credentials"
+
+
+async def _store_credentials(adapter_id: str, credentials: dict) -> str | None:
+    """POST credentials JSON to vault. Returns secret ref name on success."""
+    if not credentials:
+        return None
+    name = _secret_name(adapter_id)
+    body = {"name": name, "value": json.dumps(credentials), "created_by": "core-service"}
+    try:
+        async with httpx.AsyncClient(base_url=VAULT_SERVICE_URL, timeout=10.0) as c:
+            # Best-effort: delete prior version so create succeeds idempotently
+            await c.delete(f"/secrets/{name}")
+            r = await c.post("/secrets", json=body)
+            r.raise_for_status()
+        return name
+    except Exception as exc:
+        logger.warning("adapter.store_credentials_failed", adapter_id=adapter_id, error=str(exc))
+        return None
+
+
+async def _fetch_credentials(secret_ref: str | None) -> dict:
+    if not secret_ref:
+        return {}
+    try:
+        async with httpx.AsyncClient(base_url=VAULT_SERVICE_URL, timeout=10.0) as c:
+            r = await c.get(f"/secrets/{secret_ref}/value")
+            r.raise_for_status()
+            payload = r.json().get("value", "")
+        return json.loads(payload) if payload else {}
+    except Exception as exc:
+        logger.warning("adapter.fetch_credentials_failed", ref=secret_ref, error=str(exc))
+        return {}
+
+
+async def _delete_credentials(secret_ref: str | None) -> None:
+    if not secret_ref:
+        return
+    try:
+        async with httpx.AsyncClient(base_url=VAULT_SERVICE_URL, timeout=10.0) as c:
+            await c.delete(f"/secrets/{secret_ref}")
+    except Exception:
+        pass
 
 
 class AdapterCreate(BaseModel):
@@ -82,6 +136,12 @@ async def register_adapter(body: AdapterCreate, db: AsyncSession = Depends(get_d
     credentials = data.pop("credentials", {})
     adapter = await adapter_service.register_adapter(db, data)
 
+    # Persist credentials to vault so future start/restart can recover them
+    secret_ref = await _store_credentials(str(adapter.id), credentials)
+    if secret_ref:
+        await adapter_service.update_adapter_state(db, adapter.id, config_secret_ref=secret_ref)
+        adapter.config_secret_ref = secret_ref
+
     await audit_service.write(
         db, actor_id=None, actor_type="user",
         action="adapter.register", resource_type="adapter",
@@ -127,6 +187,7 @@ async def delete_adapter(adapter_id: uuid.UUID, db: AsyncSession = Depends(get_d
     if not a:
         raise HTTPException(404, "Adapter not found")
     remove_container(a.container_name)
+    await _delete_credentials(a.config_secret_ref)
     deleted = await adapter_service.delete_adapter(db, adapter_id)
     if not deleted:
         raise HTTPException(404, "Adapter not found")
@@ -145,12 +206,13 @@ async def start_adapter(adapter_id: uuid.UUID, db: AsyncSession = Depends(get_db
         if ok:
             await adapter_service.update_adapter_state(db, adapter_id, state="connecting")
             return {"status": "started", "container": a.container_name}
-    # Container doesn't exist — relaunch (credentials already in vault)
+    # Container doesn't exist — relaunch (fetch credentials from vault first)
+    credentials = await _fetch_credentials(a.config_secret_ref)
     asyncio.create_task(launch_adapter_container(
         adapter_id=str(a.id),
         adapter_type=a.type,
         container_name=a.container_name,
-        credentials={},
+        credentials=credentials,
         config_secret_ref=a.config_secret_ref,
     ))
     await adapter_service.update_adapter_state(db, adapter_id, state="connecting")
@@ -176,12 +238,13 @@ async def restart_adapter(adapter_id: uuid.UUID, db: AsyncSession = Depends(get_
     if status in ("running", "exited", "created"):
         restart_container(a.container_name)
     else:
-        # Not found — relaunch
+        # Not found — relaunch (fetch credentials from vault first)
+        credentials = await _fetch_credentials(a.config_secret_ref)
         asyncio.create_task(launch_adapter_container(
             adapter_id=str(a.id),
             adapter_type=a.type,
             container_name=a.container_name,
-            credentials={},
+            credentials=credentials,
             config_secret_ref=a.config_secret_ref,
         ))
     await adapter_service.update_adapter_state(db, adapter_id, state="connecting")

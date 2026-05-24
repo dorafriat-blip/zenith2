@@ -75,9 +75,56 @@ class ONTAPClient:
         resp.raise_for_status()
 
     async def get_snapmirror_relationships(self) -> list[dict]:
-        resp = await self._client.get("/snapmirror/relationships?fields=uuid,state,source,destination,healthy&return_records=true&max_records=1000")
+        resp = await self._client.get("/snapmirror/relationships?fields=uuid,state,source,destination,healthy,lag_time,policy&return_records=true&max_records=1000")
         resp.raise_for_status()
         return resp.json().get("records", [])
+
+    async def get_volume_snapshots(self, volume_uuid: str) -> list[dict]:
+        resp = await self._client.get(
+            f"/storage/volumes/{volume_uuid}/snapshots",
+            params={"fields": "uuid,name,create_time,owners,snapmirror_label", "return_records": "true", "max_records": "500"},
+        )
+        if not resp.is_success:
+            return []
+        return resp.json().get("records", [])
+
+    async def break_snapmirror(self, relationship_uuid: str) -> None:
+        resp = await self._client.patch(
+            f"/snapmirror/relationships/{relationship_uuid}",
+            json={"state": "broken_off"},
+        )
+        resp.raise_for_status()
+        # SnapMirror transitions are async — wait for job completion
+        await self._wait_for_snapmirror_job(resp)
+
+    async def resync_snapmirror(self, relationship_uuid: str) -> None:
+        resp = await self._client.patch(
+            f"/snapmirror/relationships/{relationship_uuid}",
+            json={"state": "snapmirrored"},
+        )
+        resp.raise_for_status()
+        await self._wait_for_snapmirror_job(resp)
+
+    async def _wait_for_snapmirror_job(self, resp) -> None:
+        """Poll async job returned by SnapMirror PATCH if present."""
+        import asyncio
+        try:
+            body = resp.json()
+            job_href = (body.get("job") or {}).get("_links", {}).get("self", {}).get("href")
+            if not job_href:
+                return
+            for _ in range(30):
+                await asyncio.sleep(3)
+                job_resp = await self._client.get(job_href)
+                if not job_resp.is_success:
+                    return
+                state = job_resp.json().get("state", "")
+                if state in ("success", "failure", "error"):
+                    if state != "success":
+                        raise RuntimeError(f"SnapMirror job failed: {job_resp.json().get('message')}")
+                    return
+        except Exception:
+            pass  # Best-effort wait
 
     async def get_igroups(self, svm_name: str | None = None) -> list[dict]:
         params = "fields=uuid,name,svm&return_records=true&max_records=1000"

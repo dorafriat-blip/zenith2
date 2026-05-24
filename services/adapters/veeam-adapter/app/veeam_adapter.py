@@ -75,15 +75,36 @@ class VeeamAdapter(BaseAdapter):
     async def collect_inventory(self) -> list[BaseEntity]:
         entities = []
 
-        # Backup objects count per job (for protected_objects metric)
+        # Backup objects per job — names + counts (for protected_vm_names + protected_objects metric)
         job_object_count: dict[str, int] = {}
+        job_object_names: dict[str, list[str]] = {}
         try:
             for obj in await self.circuit_breaker.call(self._client.get_backup_objects):
                 jid = obj.get("jobId", "")
-                if jid:
-                    job_object_count[jid] = job_object_count.get(jid, 0) + 1
+                if not jid:
+                    continue
+                job_object_count[jid] = job_object_count.get(jid, 0) + 1
+                name = obj.get("name") or obj.get("objectName") or ""
+                if name:
+                    job_object_names.setdefault(jid, []).append(name)
         except Exception:
             pass
+
+        # Replicated VMs — VBR /replicas/state returns one row per replicated VM
+        # Index by jobId (so we can attach protected_vm_names to the replica job)
+        # and also by jobName (some VBR versions only return job name, not id)
+        replica_names_by_jobid: dict[str, list[str]] = {}
+        replica_names_by_jobname: dict[str, list[str]] = {}
+        for r in await self._client.get_replicas():
+            vm_name = r.get("vmName") or r.get("name") or ""
+            if not vm_name:
+                continue
+            jid = r.get("jobId") or r.get("originJobId") or ""
+            jname = r.get("jobName") or r.get("originJobName") or ""
+            if jid:
+                replica_names_by_jobid.setdefault(jid, []).append(vm_name)
+            if jname:
+                replica_names_by_jobname.setdefault(jname, []).append(vm_name)
 
         # Repository capacity index — direct call (already returns [] on error, never raises)
         repo_capacity: dict[str, float] = {}
@@ -98,30 +119,42 @@ class VeeamAdapter(BaseAdapter):
         jobs = await self.circuit_breaker.call(self._client.get_jobs)
         for job in jobs:
             jid = job["id"]
+            jname = job.get("name", jid)
+            jtype = job.get("type", "")
             storage = job.get("storage", {})
             repo_id = storage.get("backupRepositoryId", "")
+
+            # Choose name source: replicas/state for replica jobs, backupObjects for backup jobs
+            is_replica = "replica" in jtype.lower()
+            if is_replica:
+                protected_names = replica_names_by_jobid.get(jid) or replica_names_by_jobname.get(jname) or []
+            else:
+                protected_names = job_object_names.get(jid, [])
+            protected_count = len(protected_names) or job_object_count.get(jid, 0)
+
             entities.append(BaseEntity(
                 id=uuid.uuid5(uuid.NAMESPACE_DNS, f"veeam:{self._adapter_uuid}:job:{jid}"),
                 type=EntityType.BACKUP_JOB,
                 external_id=jid,
                 source_adapter_id=self._adapter_uuid,
-                name=job.get("name", jid),
+                name=jname,
                 status=_job_status(job),
                 metadata={
-                    "job_type": job.get("type", ""),
+                    "job_type": jtype,
                     "is_enabled": job.get("isEnabled", True),
                     "run_manually": job.get("schedule", {}).get("runManually", False),
                     "last_run_status": job.get("lastResult", ""),
                     "last_run_time": job.get("lastRun", ""),
                     "next_run_time": job.get("nextRun", ""),
                     "description": job.get("description", ""),
-                    "protected_objects": job_object_count.get(jid, 0),
+                    "protected_objects": protected_count,
+                    "protected_vm_names": protected_names,
                     "backup_size_gb": round(storage.get("usedSpaceQuota", 0) / (1024 ** 3), 2),
                     "repository_id": repo_id,
                     "repository_capacity_gb": repo_capacity.get(repo_id),
                     "repository_free_gb": repo_free.get(repo_id),
                 },
-                tags=["veeam", "backup"],
+                tags=["veeam", "replica" if is_replica else "backup"],
             ))
 
         # Restore points
@@ -193,6 +226,18 @@ class VeeamAdapter(BaseAdapter):
 
             elif op.type == "backup.stop":
                 await self.circuit_breaker.call(self._client.stop_job, veeam_id)
+
+            elif op.type == "backup.start_failover":
+                vm_name = op.parameters.get("vm_name", "")
+                if not vm_name:
+                    return OperationResult(
+                        operation_id=op.id,
+                        status=OperationStatus.FAILED,
+                        error_message="vm_name required for failover",
+                    )
+                await self.circuit_breaker.call(
+                    self._client.start_vm_failover, veeam_id, vm_name
+                )
 
             elif op.type == "backup.instant_recovery":
                 vm_name = op.parameters.get("vm_name", "")

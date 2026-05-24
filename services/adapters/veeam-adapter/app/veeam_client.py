@@ -45,10 +45,12 @@ class VeeamClient:
         self._token_expires_at: datetime | None = None
 
     async def connect(self) -> None:
+        # VBR can take >30s for list endpoints on busy servers; longer read timeout
+        timeout = httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=15.0)
         self._client = httpx.AsyncClient(
             base_url=self._host_base,
             verify=self._verify,
-            timeout=30.0,
+            timeout=timeout,
             headers={"x-api-version": self._api_version},
         )
         await self._authenticate()
@@ -99,6 +101,29 @@ class VeeamClient:
         resp.raise_for_status()
         return resp.json().get("data", [])
 
+    async def get_replicas(self) -> list[dict]:
+        """Best-effort — list of replicated VMs. Tries multiple paths across VBR versions.
+
+        VBR 12/13: GET /api/v1/replicas        — paginated list of replicated VMs
+        VBR 11:   GET /api/v1/replicas/state   — older shape
+        Fallback: GET /api/v1/restorePoints?nameFilter= (filtered by replica jobs)
+        """
+        await self._ensure_authed()
+        for path in (f"{self._api_v1}/replicas",
+                     f"{self._api_v1}/replicas/state"):
+            try:
+                resp = await self._client.get(path, params={"limit": 500})
+                if not resp.is_success:
+                    logger.warning("veeam.replicas_endpoint_status", path=path, status=resp.status_code)
+                    continue
+                data = resp.json().get("data", [])
+                logger.info("veeam.replicas_fetched", path=path, count=len(data))
+                if data:
+                    return data
+            except Exception as exc:
+                logger.warning("veeam.replicas_endpoint_error", path=path, error=str(exc))
+        return []
+
     async def get_repositories(self) -> list[dict]:
         """Best-effort — returns [] on any error, never raises."""
         try:
@@ -145,6 +170,30 @@ class VeeamClient:
                 r.raise_for_status()
                 return r.json() if r.content else {}
         return {}  # no running session — already stopped
+
+    async def get_restore_points_for_vm(self, vm_name: str) -> list[dict]:
+        """Filter restore points by VM name (nameFilter param)."""
+        await self._ensure_authed()
+        resp = await self._client.get(
+            f"{self._api_v1}/restorePoints",
+            params={"nameFilter": vm_name, "limit": 50},
+        )
+        if not resp.is_success:
+            return []
+        return resp.json().get("data", [])
+
+    async def start_vm_failover(self, restore_point_id: str, vm_name: str) -> dict:
+        """Trigger failover of a VM replica to a specific restore point."""
+        await self._ensure_authed()
+        body = {
+            "objectRestorePointId": restore_point_id,
+            "restoredVmName": vm_name,
+        }
+        resp = await self._client.post(f"{self._api_v1}{_IR_PATH_V13}", json=body)
+        if resp.status_code in (404, 405):
+            resp = await self._client.post(f"{self._api_v1}{_IR_PATH_LEGACY}", json=body)
+        resp.raise_for_status()
+        return resp.json()
 
     async def start_instant_recovery(
         self,

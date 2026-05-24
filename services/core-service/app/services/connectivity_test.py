@@ -138,20 +138,29 @@ async def _test_veeam(creds: dict) -> TestResult:
     port = int(creds.get("port", 9419))
     username = creds.get("username", "")
     password = creds.get("password", "")
+    api_version = creds.get("api_version", "1.3-rev1")  # VBR 13 default
 
     if not host:
         return TestResult(ok=False, message="Veeam server host is required")
 
-    url = f"https://{host}:{port}/api/v1/sessions"
+    url = f"https://{host}:{port}/api/oauth2/token"
     try:
         async with httpx.AsyncClient(verify=False, timeout=10.0) as client:
-            r = await client.post(url, json={"username": username, "password": password})
-            if r.status_code in (200, 201):
+            r = await client.post(
+                url,
+                data={"grant_type": "password", "username": username, "password": password},
+                headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "x-api-version": api_version,
+                    "Accept": "application/json",
+                },
+            )
+            if r.status_code == 200:
                 return TestResult(ok=True, message=f"Connected to Veeam at {host}:{port}")
-            elif r.status_code in (401, 403):
-                return TestResult(ok=False, message="Authentication failed — check credentials")
+            elif r.status_code in (400, 401, 403):
+                return TestResult(ok=False, message="Authentication failed — check credentials", detail=r.text[:300])
             else:
-                return TestResult(ok=False, message=f"Veeam returned HTTP {r.status_code}")
+                return TestResult(ok=False, message=f"Veeam returned HTTP {r.status_code}", detail=r.text[:300])
     except httpx.ConnectError as e:
         return TestResult(ok=False, message=f"Cannot connect to {host}:{port}", detail=str(e))
     except Exception as e:

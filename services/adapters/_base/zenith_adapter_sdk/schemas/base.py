@@ -35,6 +35,7 @@ class EntityType(str, Enum):
     PHYSICAL_SERVER = "physical_server"
     BACKUP_JOB = "backup_job"
     RESTORE_POINT = "restore_point"
+    REPLICATION_JOB = "replication_job"
 
 
 class EntityStatus(str, Enum):
@@ -140,6 +141,9 @@ class OperationType(str, Enum):
     NETWORK_PORT_ENABLE = "network.port_enable"
     NETWORK_PORT_DISABLE = "network.port_disable"
     NETWORK_CONFIG_PUSH = "network.config_push"
+    STORAGE_BREAK_MIRROR = "storage.break_mirror"
+    STORAGE_RESYNC_MIRROR = "storage.resync_mirror"
+    BACKUP_START_FAILOVER = "backup.start_failover"
 
 
 class OperationStatus(str, Enum):

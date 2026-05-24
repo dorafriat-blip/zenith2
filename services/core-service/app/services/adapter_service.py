@@ -38,6 +38,7 @@ async def update_adapter_state(
     last_error: str | None = None,
     error_count: int | None = None,
     circuit_breaker_state: str | None = None,
+    config_secret_ref: str | None = None,
 ) -> Adapter | None:
     result = await db.execute(select(Adapter).where(Adapter.id == adapter_id))
     adapter = result.scalar_one_or_none()
@@ -55,6 +56,8 @@ async def update_adapter_state(
     adapter.last_error = last_error  # propagate always, including None to clear
     if circuit_breaker_state is not None:
         adapter.circuit_breaker_state = circuit_breaker_state
+    if config_secret_ref is not None:
+        adapter.config_secret_ref = config_secret_ref
     if state == "active":
         adapter.last_reconcile_at = datetime.now(timezone.utc)
 

@@ -354,6 +354,30 @@ services:
       timeout: 5s
       retries: 5
 
+  dr-service:
+    <<: [*common, *mtls, *hardened, *service-limits]
+    build:
+      context: .
+      dockerfile: services/dr-service/Dockerfile
+    image: zenith/dr-service:${VERSION:-latest}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-zenith}:${PG_PASSWORD}@postgres:5432/${POSTGRES_DB:-zenith}
+      CORE_SERVICE_URL: http://core-service:8001
+      SERVICE_CERT: /certs/dr-service.crt
+      SERVICE_KEY: /certs/dr-service.key
+      CA_CERT: /certs/ca.crt
+      PORT: "8009"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      core-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8009/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
   api-gateway:
     <<: [*common, *mtls, *hardened, *service-limits]
     build:
@@ -370,6 +394,7 @@ services:
       TERMINAL_SERVICE_URL: http://terminal-service:8006
       ORCHESTRATION_SERVICE_URL: http://orchestration-service:8007
       UPGRADE_SERVICE_URL: http://upgrade-service:8008
+      DR_SERVICE_URL: http://dr-service:8009
       VAULT_SERVICE_URL: http://vault-service:8003
       JWT_SECRET: ${JWT_SECRET}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}

@@ -18,7 +18,7 @@ from zenith_adapter_sdk import (
 )
 
 from .ontap_client import ONTAPClient
-from .normalizer import normalize_volume, normalize_lun, normalize_aggregate
+from .normalizer import normalize_volume, normalize_lun, normalize_aggregate, normalize_snapmirror
 
 logger = structlog.get_logger()
 
@@ -158,6 +158,17 @@ class NetAppAdapter(BaseAdapter):
             except Exception:
                 pass
 
+        # SnapMirror replication relationships
+        try:
+            relationships = await self.circuit_breaker.call(self._ontap.get_snapmirror_relationships)
+            for rel in relationships:
+                try:
+                    entities.append(normalize_snapmirror(rel, self._adapter_uuid))
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
         return entities
 
     async def execute_operation(self, op: OperationRequest) -> OperationResult:
@@ -210,6 +221,12 @@ class NetAppAdapter(BaseAdapter):
             if not igroup or not svm:
                 raise ValueError("igroup_name and svm_name required for detach")
             await self._ontap.unmap_lun(lun_uuid, igroup, svm)
+        elif op.type == "storage.break_mirror":
+            rel_uuid = params.get("source_id") or params.get("relationship_uuid") or str(op.target_entity_id)
+            await self._ontap.break_snapmirror(rel_uuid)
+        elif op.type == "storage.resync_mirror":
+            rel_uuid = params.get("source_id") or params.get("relationship_uuid") or str(op.target_entity_id)
+            await self._ontap.resync_snapmirror(rel_uuid)
         else:
             raise ValueError(f"Unsupported operation: {op.type}")
 

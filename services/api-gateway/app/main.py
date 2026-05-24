@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .middleware.auth import AuthMiddleware
 from .middleware.audit import AuditMiddleware
-from .routers import auth, core, graph, metrics, secrets, system, workflows, terminal
+from .routers import auth, core, graph, metrics, secrets, system, workflows, terminal, dr
 
 logger = structlog.get_logger()
 
@@ -39,6 +39,7 @@ app.include_router(secrets.router)
 app.include_router(system.router)
 app.include_router(workflows.router)
 app.include_router(terminal.router)
+app.include_router(dr.router)
 
 
 @app.get("/health")

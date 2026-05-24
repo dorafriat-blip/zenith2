@@ -151,6 +151,11 @@ async def list_restore_points(db: AsyncSession = Depends(get_db)) -> list[dict]:
     return [_row_to_dict(e) for e in await entity_service.list_entities(db, entity_type="restore_point")]
 
 
+@router.get("/replication/jobs")
+async def list_replication_jobs(db: AsyncSession = Depends(get_db)) -> list[dict]:
+    return [_row_to_dict(e) for e in await entity_service.list_entities(db, entity_type="replication_job")]
+
+
 @router.patch("/entities/{entity_id}/tags")
 async def update_entity_tags(
     entity_id: uuid.UUID,

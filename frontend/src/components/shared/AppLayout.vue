@@ -40,13 +40,29 @@
             <svg class="ni" viewBox="0 0 20 20" fill="none"><rect x="2" y="3" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="13" y="3" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/><rect x="7.5" y="12" width="5" height="4" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 7v2h5v3M15.5 7v2h-5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
             Workflows
           </router-link>
-          <router-link to="/backup" class="nav-item" active-class="is-active">
-            <svg class="ni" viewBox="0 0 20 20" fill="none"><path d="M10 3v9M7 9l3 3 3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 13v3a1 1 0 001 1h10a1 1 0 001-1v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            Backup
-          </router-link>
           <router-link to="/metrics" class="nav-item" active-class="is-active">
             <svg class="ni" viewBox="0 0 20 20" fill="none"><path d="M2 14l4-5 3 3 4-6 5 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Metrics
+          </router-link>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">DATA PROTECTION</div>
+          <router-link to="/protection" class="nav-item" active-class="is-active">
+            <svg class="ni" viewBox="0 0 20 20" fill="none"><path d="M10 2l7 3v5c0 4-3 7-7 8-4-1-7-4-7-8V5l7-3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+            Overview
+          </router-link>
+          <router-link to="/backup" class="nav-item" active-class="is-active">
+            <svg class="ni" viewBox="0 0 20 20" fill="none"><path d="M10 3v9M7 9l3 3 3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 13v3a1 1 0 001 1h10a1 1 0 001-1v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            Backup Jobs
+          </router-link>
+          <router-link to="/dr/plans" class="nav-item" active-class="is-active">
+            <svg class="ni" viewBox="0 0 20 20" fill="none"><path d="M3 4h14M3 10h14M3 16h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="6" cy="4" r="1.5" fill="currentColor"/><circle cx="11" cy="10" r="1.5" fill="currentColor"/><circle cx="14" cy="16" r="1.5" fill="currentColor"/></svg>
+            Failover Plans
+          </router-link>
+          <router-link to="/dr/filters" class="nav-item" active-class="is-active">
+            <svg class="ni" viewBox="0 0 20 20" fill="none"><path d="M3 4h14l-5 7v5l-4-2v-3L3 4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+            Saved Filters
           </router-link>
         </div>
 
@@ -130,9 +146,15 @@ const { isDark, toggleDark } = useTheme()
 const TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard', '/inventory': 'Inventory', '/adapters': 'Adapters',
   '/graph': 'Dependency Graph', '/terminal': 'SSH Terminal', '/workflows': 'Workflows',
-  '/backup': 'Backup', '/metrics': 'Metrics', '/rbac': 'RBAC', '/secrets': 'Secrets Vault', '/directory': 'Single Sign-On', '/system': 'System',
+  '/protection': 'Data Protection', '/backup': 'Backup Jobs', '/metrics': 'Metrics',
+  '/rbac': 'RBAC', '/secrets': 'Secrets Vault', '/directory': 'Single Sign-On', '/system': 'System',
+  '/dr/plans': 'Failover Plans', '/dr/plans/new': 'New Failover Plan',
+  '/dr/filters': 'Saved Filters',
 }
-const pageTitle = computed(() => TITLES[route.path] || '')
+const pageTitle = computed(() => {
+  if (route.path.startsWith('/dr/plans/') && route.path !== '/dr/plans/new') return 'Failover Plan'
+  return TITLES[route.path] || ''
+})
 const initial = computed(() => (authStore.username || 'A').charAt(0).toUpperCase())
 const allOk = computed(() => adapterStore.failedCount === 0 && adapterStore.degradedCount === 0)
 

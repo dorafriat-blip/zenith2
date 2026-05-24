@@ -23,6 +23,8 @@ SERVICES=(
   veeam-adapter
   k10-adapter
   commvault-adapter
+  physical-server-adapter
+  dr-service
 )
 
 echo "==> Generating CA..."

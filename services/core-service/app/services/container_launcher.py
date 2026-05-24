@@ -39,6 +39,17 @@ _TYPE_CRED_ENVS = {
     "commvault":  {"host": "COMMVAULT_HOST", "username": "COMMVAULT_USERNAME", "password": "COMMVAULT_PASSWORD"},
 }
 
+# Per-type env var name for api_version (consumed by each adapter as needed)
+_TYPE_VERSION_ENV = {
+    "vmware":     "VCENTER_API_VERSION",
+    "kubernetes": "K8S_API_VERSION",
+    "netapp":     "ONTAP_API_VERSION",
+    "network":    "NETWORK_API_VERSION",
+    "veeam":      "VEEAM_API_VERSION",
+    "k10":        "K10_API_VERSION",
+    "commvault":  "COMMVAULT_API_VERSION",
+}
+
 VERSION = os.environ.get("ZENITH_VERSION", "0.1.0")
 NETWORK = os.environ.get("ZENITH_NETWORK", "project-zenith2_zenith-internal")
 NATS_URL = os.environ.get("NATS_URL_FOR_ADAPTERS", "nats://nats:4222")
@@ -86,6 +97,13 @@ async def launch_adapter_container(
     for cred_key, env_var in cred_map.items():
         if cred_key in credentials:
             env[env_var] = str(credentials[cred_key])
+
+    # Forward api_version when supplied (UI wizard catalog selection)
+    version = credentials.get("api_version")
+    if version:
+        version_env = _TYPE_VERSION_ENV.get(adapter_type)
+        if version_env:
+            env[version_env] = str(version)
 
     # Adapter-specific secret ref env var names
     _SECRET_REF_ENVS = {

@@ -1,0 +1,1 @@
+subjectAltName=DNS:dr-service,DNS:localhost

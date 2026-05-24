@@ -243,6 +243,14 @@
                     <option value="">Select type...</option>
                     <option v-for="t in adapterTypes" :key="t.value" :value="t.value">{{ t.label }}</option>
                   </select>
+                  <p v-if="form.type" class="field-hint">{{ adapterTypes.find(t=>t.value===form.type)?.description }}</p>
+                </div>
+                <div class="form-group" v-if="form.type && versionsForType.length">
+                  <label class="form-label">Version *</label>
+                  <select v-model="creds.api_version" class="form-select">
+                    <option v-for="v in versionsForType" :key="v.value" :value="v.value">{{ v.label }}</option>
+                  </select>
+                  <p class="field-hint">Only listed versions are supported and tested.</p>
                 </div>
                 <div class="form-group">
                   <label class="form-label">Container Name *</label>
@@ -456,6 +464,7 @@
                   <div class="review-title">Basic Configuration</div>
                   <div class="review-row"><span>Name</span><strong>{{ form.name }}</strong></div>
                   <div class="review-row"><span>Type</span><strong>{{ adapterTypes.find(t=>t.value===form.type)?.label || form.type }}</strong></div>
+                  <div v-if="creds.api_version" class="review-row"><span>Version</span><strong>{{ (versionsForType.find(v=>v.value===creds.api_version)?.label) || creds.api_version }}</strong></div>
                   <div class="review-row"><span>Container</span><code>{{ form.container_name }}</code></div>
                   <div class="review-row"><span>Endpoint</span><code>{{ form.endpoint }}</code></div>
                   <div class="review-row"><span>Metrics</span><code>{{ form.metrics_endpoint }}</code></div>
@@ -525,6 +534,7 @@ import { ref, computed, onMounted, onUnmounted, reactive } from 'vue'
 import AppLayout from '@/components/shared/AppLayout.vue'
 import { useAdaptersStore, getDefaultContainerName, getDefaultEndpoint, getDefaultMetricsEndpoint, type Adapter } from '@/stores/adapters'
 import client from '@/api/client'
+import { ADAPTER_CATALOG, getCatalogEntry, defaultVersion } from '@/data/adapterCatalog'
 
 const store = useAdaptersStore()
 
@@ -537,15 +547,8 @@ function toast(type: string, title: string, body?: string) {
   setTimeout(() => { toasts.value = toasts.value.filter(t => t.id !== id) }, type === 'error' ? 7000 : 5000)
 }
 
-const adapterTypes = [
-  { value: 'vmware',     label: 'VMware vCenter' },
-  { value: 'kubernetes', label: 'Kubernetes' },
-  { value: 'netapp',     label: 'NetApp ONTAP' },
-  { value: 'network',    label: 'Network Devices' },
-  { value: 'veeam',      label: 'Veeam Backup & Replication' },
-  { value: 'k10',        label: 'Kasten K10' },
-  { value: 'commvault',  label: 'Commvault' },
-]
+const adapterTypes = ADAPTER_CATALOG.map((e) => ({ value: e.value, label: e.label, description: e.description }))
+const versionsForType = computed(() => (form.type ? (getCatalogEntry(form.type)?.versions || []) : []))
 
 // Delete
 const deleteTarget = ref<Adapter | null>(null)
@@ -680,6 +683,8 @@ function onTypeChange() {
   // Set default port
   const portDefaults: Record<string, number> = { veeam: 9419, vmware: 443 }
   if (portDefaults[form.type]) creds.port = portDefaults[form.type]
+  // Set default version from catalog
+  creds.api_version = defaultVersion(form.type)
 }
 function autoFill() {
   if (form.type) {
@@ -700,7 +705,10 @@ function removeDevice(i: number) {
 }
 
 const canProceed = computed(() => {
-  if (currentStep.value === 0) return form.name.trim() && form.type && form.container_name.trim() && form.endpoint.trim()
+  if (currentStep.value === 0) {
+    const versionOk = !versionsForType.value.length || !!creds.api_version
+    return !!(form.name.trim() && form.type && versionOk && form.container_name.trim() && form.endpoint.trim())
+  }
   if (currentStep.value === 1) {
     if (!form.type) return false
     if (form.type === 'vmware') return !!(creds.host && creds.username && creds.password)

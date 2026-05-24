@@ -10,6 +10,7 @@ class Settings:
     orchestration_service_url: str = os.environ.get("ORCHESTRATION_SERVICE_URL", "http://orchestration-service:8007")
     upgrade_service_url: str = os.environ.get("UPGRADE_SERVICE_URL", "http://upgrade-service:8008")
     vault_service_url: str = os.environ.get("VAULT_SERVICE_URL", "http://vault-service:8003")
+    dr_service_url: str = os.environ.get("DR_SERVICE_URL", "http://dr-service:8009")
     jwt_secret: str = os.environ.get("JWT_SECRET", "")
     jwt_algorithm: str = os.environ.get("JWT_ALGORITHM", "HS256")
 
