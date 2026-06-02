@@ -22,7 +22,10 @@
           {{ streamStateLabel }}
         </div>
         <button v-if="canCancel" class="btn btn-secondary btn-sm" @click="$emit('cancel')">
-          Cancel execution
+          Abort
+        </button>
+        <button v-if="canRollback" class="btn btn-danger btn-sm" @click="confirmRollback">
+          Revert (rollback)
         </button>
       </div>
     </div>
@@ -53,6 +56,62 @@
     <!-- Error banner -->
     <div v-if="live?.error_message" class="exec-error">
       <strong>Error:</strong> {{ live.error_message }}
+    </div>
+
+    <!-- Task log table -->
+    <div class="task-log card">
+      <div class="tl-head">
+        <h4>Task Log</h4>
+        <div class="tl-actions">
+          <div class="tl-filter">
+            <label class="tl-filter-opt"><input type="radio" v-model="taskFilter" value="all"/> All <span class="tl-filter-count">{{ taskRows.length }}</span></label>
+            <label class="tl-filter-opt"><input type="radio" v-model="taskFilter" value="running"/> Running <span class="tl-filter-count">{{ runningCount }}</span></label>
+            <label class="tl-filter-opt"><input type="radio" v-model="taskFilter" value="failed"/> Failed <span class="tl-filter-count danger">{{ failedCount }}</span></label>
+            <label class="tl-filter-opt"><input type="radio" v-model="taskFilter" value="completed"/> Completed <span class="tl-filter-count ok">{{ completedCount }}</span></label>
+          </div>
+          <button class="btn-link" @click="copyLog">Copy CSV</button>
+        </div>
+      </div>
+      <div ref="logScrollEl" class="tl-table-wrap">
+        <table v-if="filteredTasks.length" class="tl-table">
+          <thead>
+            <tr>
+              <th class="tl-c-stage">Stage</th>
+              <th class="tl-c-task">Task</th>
+              <th class="tl-c-type">Type</th>
+              <th class="tl-c-target">Target</th>
+              <th class="tl-c-status">Status</th>
+              <th class="tl-c-start">Started</th>
+              <th class="tl-c-dur">Duration</th>
+              <th class="tl-c-att">Attempts</th>
+              <th class="tl-c-msg">Result / Error</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(t, i) in filteredTasks" :key="i" :class="`tlt-${t.status}`">
+              <td class="tl-c-stage">S{{ t.stage }}</td>
+              <td class="tl-c-task" :title="t.name">{{ t.name }}</td>
+              <td class="tl-c-type"><span class="tl-pill tl-pill-type">{{ humanType(t.type) }}</span></td>
+              <td class="tl-c-target" :title="t.entity_id">{{ shortId(t.entity_id) }}</td>
+              <td class="tl-c-status">
+                <span class="tl-pill" :class="`tl-pill-${t.status}`">
+                  <span v-if="t.status === 'running'" class="tl-dot-spin"></span>
+                  {{ t.status }}
+                </span>
+              </td>
+              <td class="tl-c-start" :title="t.started_at">{{ shortTs(t.started_at) }}</td>
+              <td class="tl-c-dur">{{ formatMs(t.duration_ms) }}</td>
+              <td class="tl-c-att">{{ t.attempts || 1 }}</td>
+              <td class="tl-c-msg">
+                <span v-if="t.status === 'failed'" class="tl-err" :title="t.error">{{ t.error || '—' }}</span>
+                <span v-else-if="t.result" class="tl-result" :title="taskResultStr(t)">{{ taskResultShort(t) }}</span>
+                <span v-else class="muted">—</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="tl-empty">No tasks {{ taskFilter !== 'all' ? `with status "${taskFilter}"` : 'yet' }}.</div>
+      </div>
     </div>
 
     <!-- Step results -->
@@ -101,7 +160,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref, toRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, toRef, watch } from 'vue'
 import { useExecutionStream } from '@/composables/useExecutionStream'
 import type { FailoverPlan } from '@/api/client'
 
@@ -112,6 +171,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'cancel'): void
+  (e: 'rollback'): void
   (e: 'done'): void
 }>()
 
@@ -133,6 +193,108 @@ const isActive = computed(() =>
 
 const canCancel = computed(() =>
   isActive.value && (live.value?.status === 'pending' || live.value?.status === 'running'))
+
+const canRollback = computed(() => {
+  const s = live.value?.status
+  if (!s || s === 'rolling_back' || s === 'rolled_back' || s === 'dry_run_complete') return false
+  if (!['failed', 'cancelled', 'completed'].includes(s)) return false
+  const hasRollback = stepResults.value.some(
+    (r) => r.status === 'completed' && !String(r.name || '').startsWith('[ROLLBACK]'),
+  )
+  return hasRollback
+})
+
+function confirmRollback() {
+  if (window.confirm('Revert this execution? Every completed step that has a rollback action will be undone in reverse order. This may take several minutes.')) {
+    emit('rollback')
+  }
+}
+
+// ── Task log table (derived from step_results) ─────────────────────────────
+interface TaskRow {
+  stage: number | string
+  name: string
+  type: string
+  entity_id: string
+  status: string
+  started_at: string
+  completed_at: string
+  duration_ms: number
+  attempts: number
+  error: string
+  result: any
+}
+
+const taskFilter = ref<'all' | 'running' | 'failed' | 'completed'>('all')
+const logScrollEl = ref<HTMLElement | null>(null)
+
+function shortTs(iso?: string): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  return d.toLocaleTimeString(undefined, { hour12: false }) + '.' + String(d.getMilliseconds()).padStart(3, '0')
+}
+
+function humanType(t: string): string { return (t || '').replace(/_/g, ' ') }
+
+function shortId(id: string): string {
+  if (!id) return '—'
+  return id.length > 12 ? id.slice(0, 8) + '…' : id
+}
+
+const taskRows = computed<TaskRow[]>(() => {
+  return stepResults.value.map((s: any) => {
+    let dur = s.duration_ms || 0
+    if (!dur && s.started_at && s.completed_at) {
+      dur = Math.max(0, new Date(s.completed_at).getTime() - new Date(s.started_at).getTime())
+    }
+    return {
+      stage: s.stage ?? '-',
+      name: s.name || s.type || 'step',
+      type: s.type || '',
+      entity_id: s.entity_id || '',
+      status: s.status || 'pending',
+      started_at: s.started_at || '',
+      completed_at: s.completed_at || '',
+      duration_ms: dur,
+      attempts: s.attempts || 1,
+      error: s.error || '',
+      result: s.result,
+    }
+  })
+})
+
+const runningCount   = computed(() => taskRows.value.filter((t) => t.status === 'running').length)
+const failedCount    = computed(() => taskRows.value.filter((t) => t.status === 'failed').length)
+const completedCount = computed(() => taskRows.value.filter((t) => t.status === 'completed').length)
+
+const filteredTasks = computed(() => {
+  if (taskFilter.value === 'all') return taskRows.value
+  return taskRows.value.filter((t) => t.status === taskFilter.value)
+})
+
+function taskResultStr(t: TaskRow): string {
+  try { return JSON.stringify(t.result) } catch { return String(t.result) }
+}
+function taskResultShort(t: TaskRow): string {
+  const s = taskResultStr(t)
+  return s.length > 60 ? s.slice(0, 60) + '…' : s
+}
+
+watch(taskRows, async () => {
+  await nextTick()
+  const el = logScrollEl.value
+  if (el) el.scrollTop = el.scrollHeight
+})
+
+function copyLog() {
+  const header = ['stage', 'task', 'type', 'target', 'status', 'started_at', 'duration_ms', 'attempts', 'result_or_error']
+  const lines = [header.join(',')]
+  for (const t of taskRows.value) {
+    const msg = (t.status === 'failed' ? t.error : taskResultStr(t)).replace(/"/g, '""')
+    lines.push([t.stage, `"${t.name}"`, t.type, t.entity_id, t.status, t.started_at, t.duration_ms, t.attempts, `"${msg}"`].join(','))
+  }
+  navigator.clipboard?.writeText(lines.join('\n'))
+}
 
 const stepResults = computed<any[]>(() => live.value?.step_results || [])
 const totalSteps = computed(() =>
@@ -237,6 +399,56 @@ watch(() => live.value?.status, (s) => {
 .es-completed,.es-dry_run_complete { background:var(--color-success-bg); color:var(--color-success); }
 .es-failed { background:var(--color-danger-bg); color:var(--color-danger); }
 .es-rolled_back,.es-cancelled { background:#fff5e6; color:#c66400; }
+.es-rolling_back { background:#fff5e6; color:#c66400; }
+.btn-danger { background:#fef2f2; color:#b91c1c; border:1px solid #fca5a5; }
+.btn-danger:hover { background:#fee2e2; }
+
+/* Task Log table */
+.task-log { padding:0; overflow:hidden; }
+.tl-head { display:flex; justify-content:space-between; align-items:center; padding:10px 14px; border-bottom:1px solid var(--color-border); gap:12px; flex-wrap:wrap; }
+.tl-head h4 { margin:0; font-size:13px; }
+.tl-actions { display:flex; align-items:center; gap:14px; }
+.tl-filter { display:flex; gap:10px; }
+.tl-filter-opt { display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--color-text-muted); cursor:pointer; }
+.tl-filter-opt input { margin:0; }
+.tl-filter-count { padding:1px 6px; background:var(--color-surface-2); border-radius:8px; font-weight:600; }
+.tl-filter-count.danger { background:var(--color-danger-bg); color:var(--color-danger); }
+.tl-filter-count.ok { background:var(--color-success-bg); color:var(--color-success); }
+
+.tl-table-wrap { max-height:420px; overflow:auto; }
+.tl-empty { padding:30px; text-align:center; color:var(--color-text-muted); font-size:13px; }
+
+.tl-table { width:100%; border-collapse:collapse; font-size:12px; }
+.tl-table th { position:sticky; top:0; z-index:2; background:var(--color-surface-2); text-align:left; padding:8px 10px; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; color:var(--color-text-muted); border-bottom:1px solid var(--color-border); }
+.tl-table td { padding:7px 10px; border-bottom:1px solid var(--color-border-light); vertical-align:middle; }
+.tl-table tbody tr:hover { background:var(--color-surface-2); }
+.tl-table tbody tr.tlt-failed   { background:color-mix(in srgb, var(--color-danger-bg) 30%, transparent); }
+.tl-table tbody tr.tlt-running  { background:color-mix(in srgb, var(--color-info-bg)   40%, transparent); }
+.tl-table tbody tr.tlt-completed { background:transparent; }
+
+.tl-c-stage { width:54px; font-weight:700; color:var(--color-text-muted); font-variant-numeric:tabular-nums; }
+.tl-c-task  { font-weight:600; color:var(--color-text); max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tl-c-type  { width:120px; }
+.tl-c-target { width:110px; font-family:'Consolas', monospace; font-size:11px; color:var(--color-text-muted); }
+.tl-c-status { width:110px; }
+.tl-c-start { width:120px; font-variant-numeric:tabular-nums; color:var(--color-text-muted); }
+.tl-c-dur   { width:80px;  font-variant-numeric:tabular-nums; }
+.tl-c-att   { width:70px;  font-variant-numeric:tabular-nums; text-align:center; }
+.tl-c-msg   { max-width:360px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.tl-pill { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:10px; font-size:10px; font-weight:700; text-transform:capitalize; }
+.tl-pill-type      { background:var(--color-surface-2); color:var(--color-text-muted); text-transform:none; font-family:'Consolas', monospace; }
+.tl-pill-pending   { background:var(--color-surface-2); color:var(--color-text-muted); }
+.tl-pill-running   { background:var(--color-info-bg);    color:var(--color-info); }
+.tl-pill-completed { background:var(--color-success-bg); color:var(--color-success); }
+.tl-pill-failed    { background:var(--color-danger-bg);  color:var(--color-danger); }
+.tl-pill-skipped   { background:var(--color-surface-2);  color:var(--color-text-muted); }
+.tl-dot-spin { width:6px; height:6px; border-radius:50%; background:currentColor; animation: tl-blink 1s ease-in-out infinite; }
+@keyframes tl-blink { 0%,100% { opacity:1; } 50% { opacity:0.3; } }
+
+.tl-err    { color:var(--color-danger); font-weight:500; }
+.tl-result { color:var(--color-text-muted); font-family:'Consolas', monospace; }
+.muted     { color:var(--color-text-light); }
 .dry-chip { padding:3px 8px; border-radius:11px; font-size:10px; font-weight:700; background:#eef2ff; color:#4f6ef5; letter-spacing:0.05em; }
 
 .head-text { min-width:0; }

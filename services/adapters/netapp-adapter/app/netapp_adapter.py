@@ -68,15 +68,15 @@ def _mock_entities(adapter_uuid: uuid.UUID) -> list[BaseEntity]:
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     rows = [
-        ("vol_svm_root", "volume", "online", {"size_gb": 1, "used_gb": 0.1, "svm": "svm0"}),
-        ("vol_data_01", "volume", "online", {"size_gb": 500, "used_gb": 212, "svm": "svm_prod"}),
-        ("vol_data_02", "volume", "online", {"size_gb": 1000, "used_gb": 430, "svm": "svm_prod"}),
-        ("vol_logs_01", "volume", "online", {"size_gb": 200, "used_gb": 87, "svm": "svm_prod"}),
-        ("vol_backup_01", "volume", "offline", {"size_gb": 2000, "used_gb": 1100, "svm": "svm_backup"}),
-        ("lun_db_01", "lun", "online", {"size_gb": 100, "volume": "vol_data_01"}),
-        ("lun_db_02", "lun", "online", {"size_gb": 200, "volume": "vol_data_02"}),
-        ("aggr0_node1", "storage_array", "online", {"total_gb": 8000, "used_gb": 3200, "node": "node1"}),
-        ("aggr0_node2", "storage_array", "online", {"total_gb": 8000, "used_gb": 2900, "node": "node2"}),
+        ("vol_svm_root",  "volume", "online",  {"size_gb": 1,    "used_gb": 0.1,  "svm": "svm0",       "snapshot_count": 0,  "snapshot_policy": "none"}),
+        ("vol_data_01",   "volume", "online",  {"size_gb": 500,  "used_gb": 212,  "svm": "svm_prod",   "snapshot_count": 24, "snapshot_policy": "default"}),
+        ("vol_data_02",   "volume", "online",  {"size_gb": 1000, "used_gb": 430,  "svm": "svm_prod",   "snapshot_count": 12, "snapshot_policy": "default"}),
+        ("vol_logs_01",   "volume", "online",  {"size_gb": 200,  "used_gb": 87,   "svm": "svm_prod",   "snapshot_count": 8,  "snapshot_policy": "hourly"}),
+        ("vol_backup_01", "volume", "offline", {"size_gb": 2000, "used_gb": 1100, "svm": "svm_backup", "snapshot_count": 0,  "snapshot_policy": "none"}),
+        ("lun_db_01",     "lun",    "online",  {"size_gb": 100,  "volume": "vol_data_01"}),
+        ("lun_db_02",     "lun",    "online",  {"size_gb": 200,  "volume": "vol_data_02"}),
+        ("aggr0_node1",   "storage_array", "online", {"total_gb": 8000, "used_gb": 3200, "node": "node1"}),
+        ("aggr0_node2",   "storage_array", "online", {"total_gb": 8000, "used_gb": 2900, "node": "node2"}),
     ]
     entities = []
     for eid, etype, status, meta in rows:
@@ -99,6 +99,30 @@ def _mock_entities(adapter_uuid: uuid.UUID) -> list[BaseEntity]:
             updated_at=now,
             last_seen_at=now,
         ))
+
+    # Mock SnapMirror relationship: vol_data_01 → vol_backup_01
+    entities.append(BaseEntity(
+        id=uuid.uuid5(adapter_uuid, "snapmirror:vol_data_01->vol_backup_01"),
+        type=EntityType.REPLICATION_JOB,
+        external_id="mock-sm-1",
+        source_adapter_id=adapter_uuid,
+        name="vol_data_01 → vol_backup_01",
+        status=EntityStatus.ACTIVE,
+        metadata={
+            "source_volume": "vol_data_01",
+            "destination_volume": "vol_backup_01",
+            "source_svm": "svm_prod",
+            "destination_svm": "svm_backup",
+            "state": "snapmirrored",
+            "lag_minutes": 15,
+            "policy": "MirrorAllSnapshots",
+            "healthy": True,
+        },
+        tags=["mock", "snapmirror"],
+        created_at=now,
+        updated_at=now,
+        last_seen_at=now,
+    ))
     return entities
 
 

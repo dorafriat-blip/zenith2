@@ -73,10 +73,13 @@
             </td>
             <td class="ts-cell">{{ shortTs(r.requested_timestamp) }}</td>
             <td class="ts-cell">
-              <template v-if="r.selected_timestamp">
-                {{ shortTs(r.selected_timestamp) }}
-              </template>
-              <span v-else class="muted">—</span>
+              <div class="ts-with-action">
+                <template v-if="r.selected_timestamp">
+                  <span :title="r.selected_timestamp">{{ shortTs(r.selected_timestamp) }}</span>
+                </template>
+                <span v-else class="muted">—</span>
+                <button class="ts-pick-btn" @click="openPicker(r)" title="Choose a different restore point from Veeam">Select…</button>
+              </div>
             </td>
             <td>
               <span v-if="r.delta_human" class="delta-chip" :class="deltaClass(r.delta_seconds)">
@@ -170,6 +173,43 @@
       </div>
     </div>
 
+    <!-- Restore point picker modal -->
+    <div v-if="pickerTarget" class="modal-backdrop" @click.self="pickerTarget = null">
+      <div class="modal-card card">
+        <div class="modal-head">
+          <h3>Choose restore point</h3>
+          <div class="picker-sub">{{ pickerTarget.entity_name }}</div>
+        </div>
+        <div class="modal-body picker-body">
+          <div class="picker-source">
+            <label class="picker-radio"><input type="radio" v-model="pickerSource" value="replica" @change="loadPickerPoints"/> Replicas</label>
+            <label class="picker-radio"><input type="radio" v-model="pickerSource" value="backup"  @change="loadPickerPoints"/> Backups</label>
+            <label class="picker-radio"><input type="radio" v-model="pickerSource" value="all"     @change="loadPickerPoints"/> All</label>
+            <button class="btn btn-secondary btn-sm" @click="loadPickerPoints" :disabled="pickerLoading">↻ Refresh</button>
+          </div>
+          <div v-if="pickerLoading" class="picker-empty">Loading…</div>
+          <div v-else-if="!pickerPoints.length" class="picker-empty">No restore points found.</div>
+          <table v-else class="picker-table">
+            <thead>
+              <tr><th>Creation Time</th><th>Source</th><th>Consistency</th><th>Name</th><th></th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in pickerPoints" :key="p.id" :class="{ 'is-current': p.id === pickerTarget.recovery_point?.id }">
+                <td class="ts-cell" :title="p.timestamp || ''">{{ p.timestamp ? shortTs(p.timestamp) : '—' }}</td>
+                <td><span class="source-chip">{{ humanizeSource(p.source) }}</span></td>
+                <td><span class="consistency-pill" :class="`con-${p.consistency}`">{{ p.consistency }}</span></td>
+                <td class="picker-name">{{ p.name }}</td>
+                <td><button class="btn btn-primary btn-sm" @click="pickPoint(p)">Use</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" @click="pickerTarget = null">Close</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Footer -->
     <div class="step-footer">
       <button class="btn btn-secondary" @click="$emit('back')">← Back</button>
@@ -223,6 +263,41 @@ const snapBanner = ref<{ kind: 'ok' | 'warn'; text: string } | null>(null)
 const overrideTarget = ref<PreviewRow | null>(null)
 const overrideForm = ref({ ts: '', consistency: 'application', source: 'veeam_replica', id: '' })
 
+// Restore-point picker
+const pickerTarget = ref<PreviewRow | null>(null)
+const pickerSource = ref<'replica' | 'backup' | 'all'>('replica')
+const pickerLoading = ref(false)
+const pickerPoints = ref<{ id: string; name: string; object_name: string; timestamp: string | null; source: string; algorithm: string; consistency: string; backup_size_gb: number | null }[]>([])
+
+async function openPicker(r: PreviewRow) {
+  pickerTarget.value = r
+  pickerSource.value = 'replica'
+  await loadPickerPoints()
+}
+
+async function loadPickerPoints() {
+  if (!pickerTarget.value) return
+  pickerLoading.value = true
+  try {
+    const { data } = await drApi.listWorkloadRestorePoints(pickerTarget.value.entity_id, pickerSource.value)
+    pickerPoints.value = data.points
+  } finally {
+    pickerLoading.value = false
+  }
+}
+
+async function pickPoint(p: { id: string; timestamp: string | null; source: string; consistency: string }) {
+  if (!pickerTarget.value || !p.timestamp) return
+  const eid = pickerTarget.value.entity_id
+  const next = { ...overridesLocal.value }
+  next[eid] = {
+    recovery_point: { id: p.id, timestamp: p.timestamp, source: p.source, consistency: p.consistency },
+  }
+  overridesLocal.value = next
+  pickerTarget.value = null
+  await rebuild()
+}
+
 const canProceed = computed(() => rowsLocal.value.some((r) => r.status === 'resolved'))
 const warningRows = computed(() => rowsLocal.value.filter((r) => r.warnings && r.warnings.length))
 
@@ -253,7 +328,11 @@ function humanizeSource(s: string): string { return s.replace(/_/g, ' ') }
 function shortTs(ts: string | null): string {
   if (!ts) return ''
   const d = new Date(ts)
-  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return d.toLocaleString(undefined, {
+    month: 'short', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hour12: false,
+  })
 }
 
 async function rebuild() {
@@ -436,4 +515,23 @@ watch(() => props.timestamp, rebuild)
 .modal-foot { padding:12px 18px; border-top:1px solid var(--color-border); display:flex; justify-content:flex-end; gap:8px; }
 
 .step-footer { display:flex; justify-content:space-between; padding:12px 0; }
+
+/* Selected-point Select… action */
+.ts-with-action { display:flex; align-items:center; gap:6px; }
+.ts-pick-btn { background:var(--color-info-bg); color:var(--color-info); border:none; padding:2px 8px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer; }
+.ts-pick-btn:hover { background:var(--color-info); color:#fff; }
+
+/* Picker modal */
+.picker-sub { font-size:12px; color:var(--color-text-muted); margin-top:3px; }
+.picker-body { max-height:60vh; overflow-y:auto; padding:14px 18px; }
+.picker-source { display:flex; align-items:center; gap:14px; margin-bottom:12px; }
+.picker-radio { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--color-text); cursor:pointer; }
+.btn-sm { padding:4px 10px; font-size:12px; }
+.picker-empty { padding:30px; text-align:center; color:var(--color-text-muted); font-size:13px; }
+.picker-table { width:100%; border-collapse:collapse; font-size:12px; }
+.picker-table th { text-align:left; padding:6px 10px; background:var(--color-surface-2); font-size:10px; font-weight:600; text-transform:uppercase; color:var(--color-text-muted); letter-spacing:0.04em; border-bottom:1px solid var(--color-border); }
+.picker-table td { padding:8px 10px; border-bottom:1px solid var(--color-border-light); vertical-align:middle; }
+.picker-table tbody tr:hover { background:var(--color-surface-2); }
+.picker-table tbody tr.is-current { background:var(--color-info-bg); }
+.picker-name { font-family:'Consolas', monospace; font-size:11px; color:var(--color-text-muted); max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 </style>

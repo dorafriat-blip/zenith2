@@ -45,7 +45,11 @@ class ONTAPClient:
         return resp.json()
 
     async def get_volumes(self) -> list[dict]:
-        resp = await self._client.get("/storage/volumes?fields=name,uuid,state,svm,style,space&return_records=true&max_records=10000")
+        resp = await self._client.get(
+            "/storage/volumes"
+            "?fields=name,uuid,state,svm,style,space,snapshot_count,snapshot_policy"
+            "&return_records=true&max_records=10000"
+        )
         resp.raise_for_status()
         return resp.json().get("records", [])
 

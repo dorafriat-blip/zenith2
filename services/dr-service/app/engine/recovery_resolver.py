@@ -173,31 +173,62 @@ class RecoveryResolver:
 
         return res
 
+    @staticmethod
+    def _name_match(vm_name: str, candidate: str) -> bool:
+        """Case-insensitive bidirectional substring + suffix-stripped match.
+
+        Tolerates Veeam naming where a replica's object name may differ from
+        the source VM (e.g. 'DOR-CTRL' vs 'dor-ctrl-test').
+        """
+        if not vm_name or not candidate:
+            return False
+        a, b = vm_name.lower().strip(), candidate.lower().strip()
+        if a == b or a in b or b in a:
+            return True
+        # Strip common Veeam suffixes
+        import re
+        suffix_re = re.compile(r"[-_\s]+(test|backup|replica|replication|copy|job|prod|dev)$")
+        a2 = suffix_re.sub("", a)
+        b2 = suffix_re.sub("", b)
+        return bool(a2) and bool(b2) and (a2 == b2 or a2 in b2 or b2 in a2)
+
     def _veeam_candidates_for_vm(
         self, entity: dict, restore_points: list[dict]
     ) -> list[RecoveryPoint]:
-        """Match Veeam restore_point entities to a VM by name."""
-        vm_name = entity["name"].lower()
+        """Match Veeam REPLICA restore points to a VM by name.
+
+        Failover plans operate against replicas only — backup-only restore
+        points are excluded so the plan can't pick a non-failover-capable
+        recovery point.
+        """
+        vm_name = entity["name"]
         candidates = []
         for rp in restore_points:
-            rp_name = rp.get("name", "").lower()
-            obj_name = (rp.get("metadata") or {}).get("object_name", "").lower()
-            # Veeam restore point names are typically "VM Name @ YYYY-MM-DD"
-            if vm_name in rp_name or (obj_name and vm_name in obj_name):
-                ts_str = (rp.get("metadata") or {}).get("creation_time", "")
-                if not ts_str:
-                    ts_str = rp.get("created_at", "")
-                try:
-                    ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-                    candidates.append(RecoveryPoint(
-                        rp_id=rp["id"],
-                        timestamp=ts,
-                        source="veeam_replica",
-                        consistency="application",  # Veeam application-aware by default
-                        metadata={"restore_point_name": rp["name"]},
-                    ))
-                except Exception:
-                    pass
+            meta = rp.get("metadata") or {}
+            algo = str(meta.get("algorithm") or "").lower()
+            tags = [str(t).lower() for t in (rp.get("tags") or [])]
+            is_replica = ("replica" in algo) or ("replica" in tags)
+            if not is_replica:
+                continue
+            rp_name = rp.get("name", "")
+            obj_name = meta.get("object_name", "")
+            if not (self._name_match(vm_name, rp_name) or self._name_match(vm_name, obj_name)):
+                continue
+            ts_str = meta.get("creation_time") or rp.get("created_at") or ""
+            if not ts_str:
+                continue
+            try:
+                ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+            except Exception:
+                continue
+            consistency = meta.get("consistency") or "application"
+            candidates.append(RecoveryPoint(
+                rp_id=rp["id"],
+                timestamp=ts,
+                source="veeam_replica",
+                consistency=consistency,
+                metadata={"restore_point_name": rp_name, "algorithm": algo},
+            ))
         return candidates
 
     def _snapmirror_candidates_for_volume(
@@ -253,15 +284,28 @@ class RecoveryResolver:
 
     @staticmethod
     def _select_best(candidates: list[RecoveryPoint], desired: datetime) -> RecoveryPoint:
-        before = [c for c in candidates if c.timestamp <= desired]
-        after  = [c for c in candidates if c.timestamp >  desired]
-        pool = before if before else after
+        """Pick the closest-in-time recovery point to `desired`.
+
+        Priority:
+          1. Smallest absolute time delta from desired (true "closest").
+          2. Prefer at-or-before desired over after, when delta is identical.
+          3. Prefer application > crash > unknown consistency only as a tie-break
+             when two candidates fall within 5 minutes of each other.
+        """
+        tie_window = 300  # seconds
+
+        def consistency_rank(c: RecoveryPoint) -> int:
+            return 0 if c.consistency == "application" else 1 if c.consistency == "crash" else 2
 
         def score(c: RecoveryPoint) -> tuple:
-            consistency_rank = 0 if c.consistency == "application" else 1 if c.consistency == "crash" else 2
-            return (consistency_rank, abs((c.timestamp - desired).total_seconds()))
+            delta = abs((c.timestamp - desired).total_seconds())
+            # Bucket by tie_window so close candidates rank by consistency,
+            # while clearly closer ones always win.
+            bucket = int(delta // tie_window)
+            after_penalty = 1 if c.timestamp > desired else 0
+            return (bucket, after_penalty, consistency_rank(c), delta)
 
-        return min(pool, key=score)
+        return min(candidates, key=score)
 
     # ── HTTP helpers ──────────────────────────────────────────────────────────
 

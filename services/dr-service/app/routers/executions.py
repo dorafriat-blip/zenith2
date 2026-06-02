@@ -54,15 +54,34 @@ def _exec_row(e: PlanExecution) -> dict:
     }
 
 
+_TERMINAL_EXEC_STATES = {"completed", "failed", "rolled_back", "cancelled", "dry_run_complete"}
+_PLAN_STATUS_ON_TERM = {
+    "completed": "completed",
+    "dry_run_complete": "ready",
+    "failed": "failed",
+    "rolled_back": "ready",
+    "cancelled": "ready",
+}
+
 async def _db_updater(execution_id: uuid.UUID, **fields) -> None:
-    """Update execution record fields."""
+    """Update execution record fields. When execution reaches a terminal
+    state, also reset parent plan.status so plan-level UI unblocks."""
     async with SessionLocal() as db:
         result = await db.execute(select(PlanExecution).where(PlanExecution.id == execution_id))
         ex = result.scalar_one_or_none()
-        if ex:
-            for k, v in fields.items():
-                setattr(ex, k, v)
-            await db.commit()
+        if not ex:
+            return
+        for k, v in fields.items():
+            setattr(ex, k, v)
+        new_status = fields.get("status") or ex.status
+        if new_status in _TERMINAL_EXEC_STATES:
+            plan_result = await db.execute(select(FailoverPlan).where(FailoverPlan.id == ex.plan_id))
+            plan = plan_result.scalar_one_or_none()
+            if plan and plan.status == "executing":
+                plan.status = _PLAN_STATUS_ON_TERM.get(new_status, "ready")
+                if new_status == "completed":
+                    plan.last_executed_at = datetime.now(timezone.utc)
+        await db.commit()
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -204,8 +223,43 @@ async def stream_execution(exec_id: uuid.UUID) -> StreamingResponse:
     )
 
 
+@router.post("/plans/{plan_id}/force-abort", status_code=202)
+async def force_abort_plan(plan_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> dict:
+    """Force-clear a plan stuck in 'executing' state. Cancels any
+    pending/running/rolling_back executions and resets plan.status to ready."""
+    plan_result = await db.execute(select(FailoverPlan).where(FailoverPlan.id == plan_id))
+    plan = plan_result.scalar_one_or_none()
+    if not plan:
+        raise HTTPException(404, "Plan not found")
+
+    # Cancel any active executions
+    active_result = await db.execute(
+        select(PlanExecution).where(
+            PlanExecution.plan_id == plan_id,
+            PlanExecution.status.in_(["pending", "running", "rolling_back"]),
+        )
+    )
+    cancelled_ids: list[str] = []
+    for ex in active_result.scalars().all():
+        task = _running_tasks.pop(str(ex.id), None)
+        if task and not task.done():
+            task.cancel()
+        ex.status = "cancelled"
+        ex.error_message = (ex.error_message or "") + " | force-aborted (plan-level)"
+        ex.completed_at = datetime.now(timezone.utc)
+        cancelled_ids.append(str(ex.id))
+
+    if plan.status == "executing":
+        plan.status = "ready"
+
+    await db.commit()
+    return {"plan_id": str(plan_id), "plan_status": plan.status, "cancelled_executions": cancelled_ids}
+
+
 @router.post("/executions/{exec_id}/cancel", status_code=202)
 async def cancel_execution(exec_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> dict:
+    """Abort a stuck/running execution. Forces status=cancelled even if the
+    in-memory task ref is missing (e.g. dr-service was restarted)."""
     result = await db.execute(select(PlanExecution).where(PlanExecution.id == exec_id))
     ex = result.scalar_one_or_none()
     if not ex:
@@ -213,11 +267,68 @@ async def cancel_execution(exec_id: uuid.UUID, db: AsyncSession = Depends(get_db
     if ex.status not in ("pending", "running"):
         raise HTTPException(409, f"Cannot cancel execution in status: {ex.status}")
 
-    task = _running_tasks.get(str(exec_id))
+    # Best-effort: cancel the asyncio task if we still hold a ref
+    task = _running_tasks.pop(str(exec_id), None)
     if task and not task.done():
         task.cancel()
 
     ex.status = "cancelled"
+    ex.error_message = (ex.error_message or "") + " | manually cancelled by user"
     ex.completed_at = datetime.now(timezone.utc)
+
+    # Reset parent plan status so it unblocks for re-execution
+    plan_result = await db.execute(select(FailoverPlan).where(FailoverPlan.id == ex.plan_id))
+    plan = plan_result.scalar_one_or_none()
+    if plan and plan.status == "executing":
+        plan.status = "ready"
+
     await db.commit()
     return _exec_row(ex)
+
+
+@router.post("/executions/{exec_id}/rollback", status_code=202)
+async def rollback_execution(exec_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> dict:
+    """Manually revert a finished/cancelled execution by replaying rollback
+    operations for every step that completed successfully."""
+    result = await db.execute(select(PlanExecution).where(PlanExecution.id == exec_id))
+    ex = result.scalar_one_or_none()
+    if not ex:
+        raise HTTPException(404, "Execution not found")
+    if ex.status not in ("failed", "cancelled", "completed", "dry_run_complete"):
+        raise HTTPException(409, f"Cannot rollback execution in status: {ex.status}")
+    if ex.status == "dry_run_complete":
+        raise HTTPException(409, "Dry-run executions made no real changes — nothing to rollback")
+
+    # Pull plan to find rollback_type per step
+    plan_result = await db.execute(select(FailoverPlan).where(FailoverPlan.id == ex.plan_id))
+    plan = plan_result.scalar_one_or_none()
+    if not plan:
+        raise HTTPException(404, "Parent plan not found")
+
+    step_by_name: dict[str, dict] = {}
+    for stage in (plan.stages or []):
+        for s in stage.get("steps", []):
+            step_by_name[s.get("name", "")] = s
+
+    completed = [
+        r for r in (ex.step_results or [])
+        if r.get("status") == "completed" and not r.get("name", "").startswith("[ROLLBACK]")
+    ]
+    rollback_steps: list[dict] = []
+    for r in reversed(completed):
+        plan_step = step_by_name.get(r.get("name", ""))
+        if not plan_step or not plan_step.get("rollback_type"):
+            continue
+        rollback_steps.append({**plan_step, "type": plan_step["rollback_type"]})
+
+    if not rollback_steps:
+        raise HTTPException(409, "No rollback-capable steps were completed for this execution")
+
+    ex.status = "rolling_back"
+    ex.error_message = (ex.error_message or "") + " | manual rollback initiated"
+    await db.commit()
+
+    orchestrator = PlanOrchestrator(CORE_URL)
+    task = asyncio.create_task(orchestrator._rollback(exec_id, rollback_steps, list(ex.step_results or []), _db_updater))
+    _running_tasks[str(exec_id)] = task
+    return {"status": "rolling_back", "steps_queued": len(rollback_steps)}

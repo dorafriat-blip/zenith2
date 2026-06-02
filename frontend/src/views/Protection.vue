@@ -293,52 +293,51 @@
               <span>All volumes are replicated</span>
             </div>
             <div v-else class="unprotected-list">
-              <div v-for="v in unreplicatedVolumes.slice(0, 10)" :key="v.id" class="unprotected-row">
+              <div v-for="v in unreplicatedVolumes" :key="v.id" class="unprotected-row">
                 <svg viewBox="0 0 14 14" fill="none" class="up-icon"><circle cx="7" cy="7" r="6" stroke="var(--color-warning)" stroke-width="1.2"/><path d="M7 4v3.5M7 9v.5" stroke="var(--color-warning)" stroke-width="1.2" stroke-linecap="round"/></svg>
                 <span class="up-name">{{ v.name }}</span>
                 <span class="up-meta">{{ v.metadata?.svm }} · {{ v.metadata?.size_gb }} GB</span>
               </div>
-              <div v-if="unreplicatedVolumes.length > 10" class="up-overflow">+{{ unreplicatedVolumes.length - 10 }} more</div>
             </div>
           </div>
         </div><!-- /repl-grid -->
         </template>
       </div><!-- /section-block -->
 
-      <!-- Bottom row: recent issues + unprotected workloads -->
-      <div class="bottom-row">
-
-        <!-- Recent failures -->
-        <div class="card issues-card">
-          <div class="section-header-row">
-            <span class="section-title">Recent Issues</span>
-            <router-link to="/backup" class="view-all-link">View all →</router-link>
-          </div>
-          <div v-if="!issueJobs.length" class="empty-small">
-            <svg viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="13" stroke="var(--color-success)" stroke-width="1.5"/><path d="M10 16l4 4 8-8" stroke="var(--color-success)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span>All jobs healthy</span>
-          </div>
-          <table v-else class="issues-table">
-            <thead><tr><th>Job</th><th>Source</th><th>Status</th><th>Last Run</th></tr></thead>
-            <tbody>
-              <tr v-for="j in issueJobs" :key="j.id">
-                <td class="job-name">{{ j.name }}</td>
-                <td class="job-src">{{ j.metadata?.job_type || j.type }}</td>
-                <td>
-                  <span class="issue-badge" :class="j.status === 'error' ? 'ib-error' : 'ib-warn'">
-                    {{ j.metadata?.last_run_status || j.status }}
-                  </span>
-                </td>
-                <td class="job-time">{{ formatTime(j.metadata?.last_run_time) }}</td>
-              </tr>
-            </tbody>
-          </table>
+      <!-- Recent issues — own row -->
+      <div class="card issues-card">
+        <div class="section-header-row">
+          <span class="section-title">Recent Issues</span>
+          <router-link to="/backup" class="view-all-link">View all →</router-link>
         </div>
+        <div v-if="!issueJobs.length" class="empty-small">
+          <svg viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="13" stroke="var(--color-success)" stroke-width="1.5"/><path d="M10 16l4 4 8-8" stroke="var(--color-success)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>All jobs healthy</span>
+        </div>
+        <table v-else class="issues-table">
+          <thead><tr><th>Job</th><th>Source</th><th>Status</th><th>Last Run</th></tr></thead>
+          <tbody>
+            <tr v-for="j in issueJobs" :key="j.id">
+              <td class="job-name">{{ j.name }}</td>
+              <td class="job-src">{{ j.metadata?.job_type || j.type }}</td>
+              <td>
+                <span class="issue-badge" :class="j.status === 'error' ? 'ib-error' : 'ib-warn'">
+                  {{ j.metadata?.last_run_status || j.status }}
+                </span>
+              </td>
+              <td class="job-time">{{ formatTime(j.metadata?.last_run_time) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Protection cards — VM + NetApp side-by-side -->
+      <div class="bottom-row">
 
         <!-- Workload protection status -->
         <div class="card unprotected-card">
           <div class="section-header-row">
-            <span class="section-title">Workload Protection</span>
+            <span class="section-title">Virtual Machines Protection</span>
             <div class="prot-tabs">
               <button class="prot-tab" :class="{ active: protTab === 'all' }"        @click="protTab = 'all'">All <span class="prot-tab-count">{{ workloadProtection.length }}</span></button>
               <button class="prot-tab" :class="{ active: protTab === 'unprotected' }" @click="protTab = 'unprotected'">Unprotected <span class="prot-tab-count danger" v-if="unprotectedList.length">{{ unprotectedList.length }}</span></button>
@@ -350,7 +349,7 @@
             <span>{{ protTab === 'unprotected' ? 'All VMs appear covered' : 'No VMs to show' }}</span>
           </div>
           <div v-else class="unprotected-list">
-            <div v-for="w in visibleProtection.slice(0, 12)" :key="w.vm?.id || w.name" class="unprotected-row" :class="{ 'row-protected': w.protected }">
+            <div v-for="w in visibleProtection" :key="w.vm?.id || w.name" class="unprotected-row" :class="{ 'row-protected': w.protected }">
               <span class="up-name">{{ w.name }}<span v-if="!w.vm" class="up-meta" title="Not present in VM inventory (no vCenter adapter linked)">·  no inventory</span></span>
 
               <!-- Backup shield + count -->
@@ -373,7 +372,46 @@
               </span>
               <span class="prot-count" :class="{ 'pc-on': w.replicaCount }">{{ w.replicaCount || '—' }}</span>
             </div>
-            <div v-if="visibleProtection.length > 12" class="up-overflow">+{{ visibleProtection.length - 12 }} more</div>
+          </div>
+        </div>
+        <!-- NetApp Volumes Protection -->
+        <div class="card unprotected-card" v-if="volumes.length">
+          <div class="section-header-row">
+            <span class="section-title">NetApp Volumes Protection</span>
+            <div class="prot-tabs">
+              <button class="prot-tab" :class="{ active: volTab === 'all' }"         @click="volTab = 'all'">All <span class="prot-tab-count">{{ volumeProtection.length }}</span></button>
+              <button class="prot-tab" :class="{ active: volTab === 'unprotected' }" @click="volTab = 'unprotected'">Unprotected <span class="prot-tab-count danger" v-if="volumesUnprotected.length">{{ volumesUnprotected.length }}</span></button>
+              <button class="prot-tab" :class="{ active: volTab === 'protected' }"   @click="volTab = 'protected'">Protected <span class="prot-tab-count ok" v-if="volumesProtected.length">{{ volumesProtected.length }}</span></button>
+            </div>
+          </div>
+          <div v-if="!visibleVolumes.length" class="empty-small">
+            <svg viewBox="0 0 32 32" fill="none"><path d="M16 3l11 4.5v7c0 6-4.5 10.5-11 12-6.5-1.5-11-6-11-12v-7L16 3z" stroke="var(--color-success)" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 16l4 4 8-8" stroke="var(--color-success)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>{{ volTab === 'unprotected' ? 'All volumes are protected' : 'No volumes to show' }}</span>
+          </div>
+          <div v-else class="unprotected-list">
+            <div v-for="v in visibleVolumes" :key="v.volume.id" class="unprotected-row" :class="{ 'row-protected': v.protected }">
+              <span class="up-name">{{ v.volume.name }}<span class="up-meta">{{ v.volume.metadata?.svm }} · {{ v.volume.metadata?.size_gb }} GB</span></span>
+
+              <!-- Snapshot shield + count -->
+              <span class="prot-icon" :class="v.snapshotCount ? 'pi-on-backup' : 'pi-off-red'"
+                    :title="v.snapshotCount ? `${v.snapshotCount} snapshot${v.snapshotCount===1?'':'s'}` : 'No snapshots'">
+                <svg viewBox="0 0 14 14" fill="none">
+                  <path d="M7 1l5 2v3.5c0 2.8-2.1 5.2-5 6-2.9-0.8-5-3.2-5-6V3l5-2z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" fill="none"/>
+                  <path v-if="v.snapshotCount" d="M4.5 7l1.7 1.7L9.5 5.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+              <span class="prot-count" :class="{ 'pc-on': v.snapshotCount }">{{ v.snapshotCount || '—' }}</span>
+
+              <!-- SnapMirror shield + count -->
+              <span class="prot-icon" :class="v.snapmirrorCount ? 'pi-on-replica' : 'pi-off-red'"
+                    :title="v.snapmirrorCount ? `${v.snapmirrorCount} SnapMirror relationship${v.snapmirrorCount===1?'':'s'}` : 'No SnapMirror'">
+                <svg viewBox="0 0 14 14" fill="none">
+                  <path d="M7 1l5 2v3.5c0 2.8-2.1 5.2-5 6-2.9-0.8-5-3.2-5-6V3l5-2z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" fill="none"/>
+                  <path v-if="v.snapmirrorCount" d="M4.5 7l1.7 1.7L9.5 5.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+              <span class="prot-count" :class="{ 'pc-on': v.snapmirrorCount }">{{ v.snapmirrorCount || '—' }}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -456,21 +494,55 @@ const coverageDash = computed(() => {
 // Per-VM protection counts derived from restore points + protected_vm_names
 interface VmProtection { name: string; vm: VM | null; backupCount: number; replicaCount: number; protected: boolean }
 
+// Strip common job-name suffixes Veeam appends (e.g. "-test", "-backup", "-replication", "_replica")
+function normalizeWorkloadName(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[-_\s]+(test|backup|replica|replication|copy|job|tier\d*|prod|dev)$/g, '')
+    .trim()
+}
+
 const workloadProtection = computed<VmProtection[]>(() => {
+  // Build VM inventory index first (we resolve incoming names against it)
+  const vmByKey: Record<string, VM> = {}
+  const vmKeys: string[] = []
+  vms.value.forEach(vm => {
+    const k = vm.name.toLowerCase()
+    vmByKey[k] = vm
+    vmKeys.push(k)
+  })
+
+  // Resolve a raw name (from a job or restore point) to a canonical key,
+  // preferring an exact match against VM inventory, then substring match
+  // (either direction), then a suffix-stripped normalized form.
+  const resolve = (raw: string): { key: string; display: string } => {
+    const k = raw.toLowerCase()
+    if (vmByKey[k]) return { key: k, display: vmByKey[k].name }
+    for (const vk of vmKeys) {
+      if (vk && (k.includes(vk) || vk.includes(k))) return { key: vk, display: vmByKey[vk].name }
+    }
+    const norm = normalizeWorkloadName(raw)
+    if (norm && vmByKey[norm]) return { key: norm, display: vmByKey[norm].name }
+    for (const vk of vmKeys) {
+      if (vk && (norm.includes(vk) || vk.includes(norm))) return { key: vk, display: vmByKey[vk].name }
+    }
+    return { key: norm || k, display: raw }
+  }
+
   const backupCount: Record<string, number> = {}
   const replicaCount: Record<string, number> = {}
-  // displayName preserves original casing for the first occurrence we see
   const displayName: Record<string, string> = {}
 
   const bump = (raw: string, isReplica: boolean) => {
-    const k = raw.toLowerCase()
-    if (!k) return
-    if (!(k in displayName)) displayName[k] = raw
-    if (isReplica) replicaCount[k] = (replicaCount[k] || 0) + 1
-    else           backupCount[k]  = (backupCount[k]  || 0) + 1
+    if (!raw) return
+    const { key, display } = resolve(raw)
+    if (!key) return
+    if (!(key in displayName)) displayName[key] = display
+    if (isReplica) replicaCount[key] = (replicaCount[key] || 0) + 1
+    else           backupCount[key]  = (backupCount[key]  || 0) + 1
   }
 
-  // 1. Restore points — object_name = VM, algorithm differentiates backup vs replica
+  // 1. Restore points — object_name = VM
   for (const rp of restorePoints.value) {
     const name = String(rp.metadata?.object_name || rp.name || '')
     if (!name) continue
@@ -485,9 +557,7 @@ const workloadProtection = computed<VmProtection[]>(() => {
     names.forEach(n => bump(String(n), isReplica))
   })
 
-  // Build union: every VM in inventory + every name referenced by jobs/restore-points
-  const vmByKey: Record<string, VM> = {}
-  vms.value.forEach(vm => { vmByKey[vm.name.toLowerCase()] = vm })
+  // Union: every VM in inventory + every resolved name from jobs/restore-points
   const allKeys = new Set<string>([
     ...Object.keys(vmByKey),
     ...Object.keys(displayName),
@@ -515,6 +585,43 @@ const visibleProtection = computed(() => {
   if (protTab.value === 'unprotected') return workloadProtection.value.filter(w => !w.protected)
   if (protTab.value === 'protected')   return workloadProtection.value.filter(w => w.protected)
   return workloadProtection.value
+})
+
+// ── Volume protection (snapshots + SnapMirror) ──────────────────────────────
+interface VolumeProtection { volume: Volume; snapshotCount: number; snapmirrorCount: number; protected: boolean }
+
+const volumeProtection = computed<VolumeProtection[]>(() => {
+  // Build a name index of SnapMirror endpoints — a volume that appears as
+  // either source or destination is considered "protected by SnapMirror".
+  const smByName: Record<string, number> = {}
+  replJobs.value.forEach(r => {
+    const src = String(r.metadata?.source_volume || '').toLowerCase()
+    const dst = String(r.metadata?.destination_volume || '').toLowerCase()
+    if (src) smByName[src] = (smByName[src] || 0) + 1
+    if (dst) smByName[dst] = (smByName[dst] || 0) + 1
+  })
+
+  return volumes.value
+    .map((volume): VolumeProtection => {
+      const snap = Number(volume.metadata?.snapshot_count || 0)
+      const sm   = smByName[volume.name.toLowerCase()] || 0
+      // Protected only when BOTH snapshot and SnapMirror protection exist.
+      return { volume, snapshotCount: snap, snapmirrorCount: sm, protected: snap > 0 && sm > 0 }
+    })
+    .sort((a, b) => {
+      if (a.protected !== b.protected) return a.protected ? 1 : -1
+      return (a.snapshotCount + a.snapmirrorCount) - (b.snapshotCount + b.snapmirrorCount)
+    })
+})
+
+const volumesUnprotected = computed(() => volumeProtection.value.filter(v => !v.protected))
+const volumesProtected   = computed(() => volumeProtection.value.filter(v =>  v.protected))
+
+const volTab = ref<'all' | 'unprotected' | 'protected'>('unprotected')
+const visibleVolumes = computed(() => {
+  if (volTab.value === 'unprotected') return volumesUnprotected.value
+  if (volTab.value === 'protected')   return volumesProtected.value
+  return volumeProtection.value
 })
 
 const backupAdapters = computed(() =>
@@ -719,7 +826,11 @@ onUnmounted(() => { if (_timer) clearInterval(_timer) })
 .ib-error { color: var(--color-danger);  background: var(--color-danger-bg); }
 .ib-warn  { color: var(--color-warning); background: var(--color-warning-bg); }
 
-.unprotected-list { display: flex; flex-direction: column; gap: 1px; max-height: 280px; overflow-y: auto; }
+.unprotected-list { display: flex; flex-direction: column; gap: 1px; max-height: 420px; overflow-y: auto; padding-right: 4px; }
+/* thin scrollbar */
+.unprotected-list::-webkit-scrollbar { width: 6px; }
+.unprotected-list::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 3px; }
+.unprotected-list::-webkit-scrollbar-thumb:hover { background: var(--color-text-light); }
 .unprotected-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-radius: 3px; }
 .unprotected-row:hover { background: var(--color-surface-2); }
 .up-icon { width: 13px; height: 13px; flex-shrink: 0; }

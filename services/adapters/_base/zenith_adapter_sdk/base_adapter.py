@@ -151,4 +151,14 @@ class BaseAdapter(ABC):
                 )
             return await self.execute_operation(op)
 
+        @app.post("/reconcile")
+        async def trigger_reconcile() -> dict:
+            """On-demand reconcile cycle (caller waits for completion)."""
+            try:
+                await self.reconciler.reconcile()
+                return {"status": "ok", "adapter": self.name}
+            except Exception as exc:
+                logger.exception("Adapter %s on-demand reconcile failed", self.name)
+                return {"status": "failed", "adapter": self.name, "error": str(exc)}
+
         return app

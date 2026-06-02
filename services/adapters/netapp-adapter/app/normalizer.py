@@ -30,6 +30,8 @@ def normalize_volume(vol: dict, adapter_id: uuid.UUID) -> BaseEntity:
             "svm": vol.get("svm", {}).get("name", ""),
             "state": vol.get("state", ""),
             "protocol": _infer_protocol(vol),
+            "snapshot_count": int(vol.get("snapshot_count", 0) or 0),
+            "snapshot_policy": (vol.get("snapshot_policy") or {}).get("name", ""),
         },
         tags=["netapp", "ontap"],
     )

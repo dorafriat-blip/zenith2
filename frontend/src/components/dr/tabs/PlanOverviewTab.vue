@@ -1,6 +1,9 @@
 <template>
   <div class="overview-tab">
 
+    <!-- Live Task Log (always visible — shows latest execution) -->
+    <TaskLogTable :plan-id="plan.id" />
+
     <!-- Top metrics row -->
     <div class="metric-row">
       <div class="card metric-tile">
@@ -91,6 +94,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import TaskLogTable from '@/components/dr/TaskLogTable.vue'
 import type { FailoverPlan } from '@/api/client'
 
 const props = defineProps<{ plan: FailoverPlan }>()

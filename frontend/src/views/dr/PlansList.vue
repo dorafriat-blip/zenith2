@@ -118,6 +118,15 @@
                   <svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M8 5v3l2 2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
                   Dry-run
                 </button>
+                <button
+                  v-if="p.status === 'executing'"
+                  class="action-btn action-abort"
+                  title="Abort current execution"
+                  @click="abortPlan(p)"
+                >
+                  <svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4"/><path d="M5 5l6 6M11 5l-6 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                  Abort
+                </button>
                 <button class="action-btn action-delete" title="Delete plan" @click="confirmDelete(p)">
                   <svg viewBox="0 0 16 16" fill="none"><path d="M4 4h8M6 4V3a1 1 0 011-1h2a1 1 0 011 1v1M5 4l1 9a1 1 0 001 1h2a1 1 0 001-1l1-9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </button>
@@ -197,6 +206,23 @@ const deleteTarget = ref<FailoverPlan | null>(null)
 const runForm = ref({ is_dry_run: false, ts: '' })
 const running = ref(false)
 const runError = ref<string | null>(null)
+
+async function abortPlan(p: FailoverPlan) {
+  if (!window.confirm(`Abort execution of "${p.name}"?`)) return
+  try {
+    const { data } = await drApi.listExecutions(p.id)
+    const active = data.find((e: any) => ['pending', 'running', 'rolling_back'].includes(e.status))
+    if (active) {
+      await drApi.cancelExecution(active.id)
+    } else {
+      // Plan stuck without an active execution — force-clear at plan level
+      await drApi.forceAbortPlan(p.id)
+    }
+    await store.fetchPlans()
+  } catch (e: any) {
+    alert(e?.response?.data?.detail || 'Abort failed')
+  }
+}
 
 const STATUSES = [
   { value: 'draft',     label: 'Draft',     color: '#9aa6b2' },
@@ -351,6 +377,8 @@ onMounted(loadAll)
 .action-run:hover:not(:disabled) { background:#0388b6 !important; }
 .action-dry { color:var(--color-text-muted); }
 .action-delete { color:var(--color-danger); border-color:transparent; padding:4px 7px; }
+.action-abort { color:#b91c1c; background:#fef2f2; border-color:#fca5a5; }
+.action-abort:hover { background:#fee2e2 !important; }
 .action-delete:hover:not(:disabled) { background:var(--color-danger-bg); }
 
 .modal-backdrop { position:fixed; inset:0; background:rgba(20,28,38,0.5); z-index:200; display:flex; align-items:center; justify-content:center; padding:24px; }

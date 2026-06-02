@@ -9,6 +9,13 @@
           <h1 class="page-title">New Failover Plan</h1>
           <p class="page-sub">Guided wizard · discover → anchor → preview → approve</p>
         </div>
+        <div class="refresh-state">
+          <button class="btn btn-secondary" :disabled="refreshing" @click="refreshSources">
+            <svg viewBox="0 0 16 16" fill="none" class="btn-icon"><path d="M13.5 8A5.5 5.5 0 112 8M13.5 3v3h-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            {{ refreshing ? 'Refreshing inventory…' : 'Refresh inventory' }}
+          </button>
+          <div v-if="lastRefresh" class="refresh-meta">Last refresh: {{ lastRefresh }}</div>
+        </div>
       </div>
 
       <!-- Stepper -->
@@ -85,14 +92,31 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppLayout from '@/components/shared/AppLayout.vue'
 import WizardStep1Workloads from '@/components/dr/wizard/WizardStep1Workloads.vue'
 import WizardStep2Anchor from '@/components/dr/wizard/WizardStep2Anchor.vue'
 import WizardStep3Preview from '@/components/dr/wizard/WizardStep3Preview.vue'
 import WizardStep4Approve from '@/components/dr/wizard/WizardStep4Approve.vue'
-import type { FilterRule, PreviewRow } from '@/api/client'
+import { drApi, type FilterRule, type PreviewRow } from '@/api/client'
+
+const refreshing = ref(false)
+const lastRefresh = ref<string | null>(null)
+
+async function refreshSources() {
+  refreshing.value = true
+  try {
+    await drApi.refreshSources()
+    lastRefresh.value = new Date().toLocaleTimeString()
+  } catch {
+    /* ignore — adapter may be offline; cached data still usable */
+  } finally {
+    refreshing.value = false
+  }
+}
+
+onMounted(() => { refreshSources() })
 
 const router = useRouter()
 
@@ -134,10 +158,11 @@ const previewSummary = ref<any>({
 const previewRows = ref<PreviewRow[]>([])
 
 function defaultTimestamp(): string {
-  // Default = now (rounded to minute)
+  // Default = now (rounded to minute) — LOCAL time components (datetime-local input expects local).
   const d = new Date()
   d.setSeconds(0, 0)
-  return d.toISOString().slice(0, 16)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 function goToStep(idx: number) {
@@ -162,6 +187,9 @@ function onCreated(planId: string) {
 <style scoped>
 .wizard-page { display:flex; flex-direction:column; gap:16px; }
 .page-header { display:flex; justify-content:space-between; align-items:flex-start; }
+.refresh-state { display:flex; flex-direction:column; align-items:flex-end; gap:4px; }
+.refresh-meta { font-size:11px; color:var(--color-text-muted); }
+.btn-icon { width:14px; height:14px; margin-right:4px; }
 .back-link { font-size:12px; color:var(--color-text-muted); text-decoration:none; }
 .back-link:hover { color:var(--color-text); }
 .page-title { margin:4px 0 0; font-size:22px; font-weight:700; }

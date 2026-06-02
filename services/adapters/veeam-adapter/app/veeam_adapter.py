@@ -90,13 +90,23 @@ class VeeamAdapter(BaseAdapter):
         except Exception:
             pass
 
-        # Replicated VMs — VBR /replicas/state returns one row per replicated VM
-        # Index by jobId (so we can attach protected_vm_names to the replica job)
-        # and also by jobName (some VBR versions only return job name, not id)
+        # Replicated VMs — VBR /replicas returns one row per replicated VM.
+        # Prefer source VM name (`originalVmName`) over replica name (`vmName`)
+        # so protection counts attach to the source workload, not the replica object.
         replica_names_by_jobid: dict[str, list[str]] = {}
         replica_names_by_jobname: dict[str, list[str]] = {}
-        for r in await self._client.get_replicas():
-            vm_name = r.get("vmName") or r.get("name") or ""
+        replicas_raw = await self._client.get_replicas()
+        if replicas_raw:
+            logger.info("veeam.replica_sample_keys", keys=sorted(replicas_raw[0].keys()))
+        for r in replicas_raw:
+            vm_name = (
+                r.get("originalVmName")
+                or r.get("sourceVmName")
+                or r.get("originVmName")
+                or r.get("vmName")
+                or r.get("name")
+                or ""
+            )
             if not vm_name:
                 continue
             jid = r.get("jobId") or r.get("originJobId") or ""
@@ -115,8 +125,15 @@ class VeeamAdapter(BaseAdapter):
                 repo_capacity[rid] = round(repo.get("capacityGB", 0), 2)
                 repo_free[rid] = round(repo.get("freeSpaceGB", 0), 2)
 
-        # Backup jobs
+        # Backup jobs — fetched once; the list response inlines virtualMachines.includes
         jobs = await self.circuit_breaker.call(self._client.get_jobs)
+
+        # Build job_id -> source VM names index from job spec (vCenter VM names)
+        job_source_vms: dict[str, list[str]] = {}
+        for j in jobs:
+            inc = (j.get("virtualMachines") or {}).get("includes") or []
+            job_source_vms[j["id"]] = [i.get("name") for i in inc if i.get("name")]
+
         for job in jobs:
             jid = job["id"]
             jname = job.get("name", jid)
@@ -124,12 +141,26 @@ class VeeamAdapter(BaseAdapter):
             storage = job.get("storage", {})
             repo_id = storage.get("backupRepositoryId", "")
 
-            # Choose name source: replicas/state for replica jobs, backupObjects for backup jobs
+            # Authoritative source: /jobs list already inlines virtualMachines.includes
+            # (vCenter source VM name). This is the actual source VM in vCenter, not
+            # the replica/job alias. Fall back to /jobs/{id}/includes or backup_objects.
             is_replica = "replica" in jtype.lower()
-            if is_replica:
-                protected_names = replica_names_by_jobid.get(jid) or replica_names_by_jobname.get(jname) or []
-            else:
-                protected_names = job_object_names.get(jid, [])
+            inline_includes = (job.get("virtualMachines") or {}).get("includes") or []
+            protected_names = [
+                (i.get("name") or "") for i in inline_includes if i.get("name")
+            ]
+            if not protected_names:
+                includes = await self._client.get_job_includes(jid)
+                protected_names = [
+                    (i.get("name") or i.get("objectName") or "")
+                    for i in includes
+                    if (i.get("name") or i.get("objectName"))
+                ]
+            if not protected_names:
+                if is_replica:
+                    protected_names = replica_names_by_jobid.get(jid) or replica_names_by_jobname.get(jname) or []
+                else:
+                    protected_names = job_object_names.get(jid, [])
             protected_count = len(protected_names) or job_object_count.get(jid, 0)
 
             entities.append(BaseEntity(
@@ -157,7 +188,7 @@ class VeeamAdapter(BaseAdapter):
                 tags=["veeam", "replica" if is_replica else "backup"],
             ))
 
-        # Restore points
+        # Backup restore points
         try:
             for rp in await self.circuit_breaker.call(self._client.get_restore_points):
                 rp_id = rp.get("id", "")
@@ -175,10 +206,87 @@ class VeeamAdapter(BaseAdapter):
                         "algorithm": rp.get("algorithm", ""),
                         "object_name": rp.get("name", ""),
                     },
-                    tags=["veeam", "restore_point"],
+                    tags=["veeam", "restore_point", "backup"],
                 ))
         except Exception:
             logger.warning("veeam.restore_points_failed")
+
+        # Replica restore points — Veeam's /replicas endpoint exposes the replica
+        # *object* with a stale creationTime (when VBR last touched the object).
+        # The real RPO time is the endTime of the latest successful ReplicaJob
+        # session for that replica job. We query sessions per job and emit one
+        # restore_point entity per successful session.
+        try:
+            for replica in replicas_raw:
+                rep_id = replica.get("id", "")
+                rep_job_id = replica.get("jobId") or replica.get("originJobId") or ""
+
+                # Source VM name from job's virtualMachines.includes (real vCenter name)
+                source_vm_name = ""
+                if rep_job_id and (names := job_source_vms.get(rep_job_id)):
+                    source_vm_name = names[0]
+                if not source_vm_name:
+                    source_vm_name = (
+                        replica.get("originalVmName")
+                        or replica.get("sourceVmName")
+                        or replica.get("originVmName")
+                        or replica.get("vmName")
+                        or replica.get("name", "")
+                    )
+
+                sessions = await self._client.get_replica_sessions(rep_job_id) if rep_job_id else []
+                # Veeam B&R console shows the session start as the replica RP creation
+                # time (the moment the source VM snapshot was taken). Use session
+                # creationTime, not endTime, to match the console value.
+                points_made = 0
+                for s in sessions:
+                    result = (s.get("result") or {}).get("result") or s.get("result") or ""
+                    rp_time = s.get("creationTime") or s.get("startTime") or s.get("endTime") or ""
+                    if not rp_time:
+                        continue
+                    if str(result).lower() not in ("success", "warning"):
+                        continue
+                    sid = s.get("id", "")
+                    entities.append(BaseEntity(
+                        id=uuid.uuid5(uuid.NAMESPACE_DNS, f"veeam:{self._adapter_uuid}:replica_rp:{sid}"),
+                        type=EntityType.RESTORE_POINT,
+                        external_id=sid,
+                        source_adapter_id=self._adapter_uuid,
+                        name=source_vm_name or s.get("name") or f"replica_{rep_id[:8]}",
+                        status=EntityStatus.ACTIVE,
+                        metadata={
+                            "creation_time": rp_time,
+                            "algorithm": "Replica",
+                            "object_name": source_vm_name,
+                            "replica_id": rep_id,
+                            "session_id": sid,
+                            "consistency": "application",
+                        },
+                        tags=["veeam", "restore_point", "replica"],
+                    ))
+                    points_made += 1
+
+                # Fallback: no sessions found — emit replica object itself as a single point
+                if points_made == 0:
+                    ct = replica.get("creationTime") or replica.get("creationTimeUtc") or ""
+                    entities.append(BaseEntity(
+                        id=uuid.uuid5(uuid.NAMESPACE_DNS, f"veeam:{self._adapter_uuid}:replica:{rep_id}"),
+                        type=EntityType.RESTORE_POINT,
+                        external_id=rep_id,
+                        source_adapter_id=self._adapter_uuid,
+                        name=source_vm_name or replica.get("name") or f"replica_{rep_id[:8]}",
+                        status=EntityStatus.ACTIVE,
+                        metadata={
+                            "creation_time": ct,
+                            "algorithm": "Replica",
+                            "object_name": source_vm_name,
+                            "replica_id": rep_id,
+                            "consistency": "application",
+                        },
+                        tags=["veeam", "restore_point", "replica"],
+                    ))
+        except Exception as exc:
+            logger.warning("veeam.replica_restore_points_failed", error=str(exc))
 
         return entities
 

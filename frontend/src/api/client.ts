@@ -172,6 +172,9 @@ export const drApi = {
   listExecutions: (planId: string) => client.get<PlanExecution[]>(`/dr/plans/${planId}/executions`),
   getExecution: (execId: string) => client.get<PlanExecution>(`/dr/executions/${execId}`),
   cancelExecution: (execId: string) => client.post(`/dr/executions/${execId}/cancel`),
+  rollbackExecution: (execId: string) => client.post(`/dr/executions/${execId}/rollback`),
+  forceAbortPlan: (planId: string) =>
+    client.post<{ plan_id: string; plan_status: string; cancelled_executions: string[] }>(`/dr/plans/${planId}/force-abort`),
   streamExecutionUrl: (execId: string) => `/api/v1/dr/executions/${execId}/stream`,
 
   // Workload discovery + tags
@@ -181,6 +184,17 @@ export const drApi = {
     client.post<{ workloads: any[]; total: number; counts: Record<string, number>; rule: FilterRule }>('/dr/workloads/discover', { rule }),
   previewFilter: (rule: FilterRule, limit = 200) =>
     client.post<{ total: number; counts: Record<string, number>; sample: any[]; truncated: boolean }>('/dr/workloads/preview-filter', { rule, limit }),
+
+  refreshSources: () =>
+    client.post<{ triggered: number; results: { id: string; name: string; status: string; error?: string }[] }>('/dr/refresh-sources'),
+
+  listWorkloadRestorePoints: (entityId: string, source: 'replica' | 'backup' | 'all' = 'replica') =>
+    client.get<{
+      entity_id: string
+      entity_name: string
+      source: string
+      points: { id: string; name: string; object_name: string; timestamp: string | null; source: string; algorithm: string; consistency: string; backup_size_gb: number | null }[]
+    }>(`/dr/workloads/${entityId}/restore-points`, { params: { source } }),
 
   // Wizard
   wizardPreview: (body: {

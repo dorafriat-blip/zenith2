@@ -86,10 +86,15 @@ const tsLocal = computed({
   set: (v) => emit('update:timestamp', v),
 })
 
+function localDtLocal(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
 const nowMax = computed(() => {
   const d = new Date()
   d.setSeconds(0, 0)
-  return d.toISOString().slice(0, 16)
+  return localDtLocal(d)
 })
 
 const PRESETS = [
@@ -105,7 +110,7 @@ const activePreset = ref<string | null>(null)
 function applyPreset(p: { label: string; offsetMin: number }) {
   const d = new Date(Date.now() - p.offsetMin * 60_000)
   d.setSeconds(0, 0)
-  tsLocal.value = d.toISOString().slice(0, 16)
+  tsLocal.value = localDtLocal(d)
   activePreset.value = p.label
 }
 

@@ -119,6 +119,30 @@ async def list_adapters(db: AsyncSession = Depends(get_db)) -> list[dict]:
     return [_row(a) for a in adapters]
 
 
+@router.post("/reconcile")
+async def reconcile_adapters(types: str | None = None, db: AsyncSession = Depends(get_db)) -> dict:
+    """On-demand reconcile across all (or filtered) adapters. Returns per-adapter status.
+
+    `types` — optional comma-separated filter (e.g. "veeam,netapp,k10,commvault").
+    """
+    type_filter = set(t.strip() for t in types.split(",")) if types else None
+    adapters = await adapter_service.list_adapters(db)
+    targets = [a for a in adapters if (not type_filter or a.type in type_filter) and a.state in ("active", "degraded")]
+
+    results: list[dict] = []
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        tasks = [client.post(f"{a.endpoint}/reconcile") for a in targets]
+        responses = await asyncio.gather(*tasks, return_exceptions=True)
+        for adapter, resp in zip(targets, responses):
+            if isinstance(resp, Exception):
+                results.append({"id": str(adapter.id), "name": adapter.name, "status": "error", "error": str(resp)})
+            elif resp.is_success:
+                results.append({"id": str(adapter.id), "name": adapter.name, "status": "ok"})
+            else:
+                results.append({"id": str(adapter.id), "name": adapter.name, "status": "error", "error": f"HTTP {resp.status_code}"})
+    return {"triggered": len(targets), "results": results}
+
+
 class ConnectivityTestRequest(BaseModel):
     type: str
     credentials: dict = {}

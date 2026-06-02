@@ -37,7 +37,8 @@
 
       <!-- Selected detail (uses ExecutionMonitor in any mode — live or terminal) -->
       <div class="detail-pane">
-        <ExecutionMonitor v-if="selectedId" :exec-id="selectedId" :plan="plan" />
+        <ExecutionMonitor v-if="selectedId" :exec-id="selectedId" :plan="plan"
+                          @cancel="abort" @rollback="rollback" />
         <div v-else class="card empty-detail">Select an execution to view details.</div>
       </div>
     </div>
@@ -47,10 +48,30 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import ExecutionMonitor from '@/components/dr/ExecutionMonitor.vue'
-import type { FailoverPlan, PlanExecution } from '@/api/client'
+import { drApi, type FailoverPlan, type PlanExecution } from '@/api/client'
 
 const props = defineProps<{ plan: FailoverPlan; executions: PlanExecution[] }>()
-defineEmits<{ (e: 'refresh'): void }>()
+const emit = defineEmits<{ (e: 'refresh'): void }>()
+
+async function abort() {
+  if (!selectedId.value) return
+  try {
+    await drApi.cancelExecution(selectedId.value)
+    emit('refresh')
+  } catch (e: any) {
+    alert(e?.response?.data?.detail || 'Cancel failed')
+  }
+}
+
+async function rollback() {
+  if (!selectedId.value) return
+  try {
+    await drApi.rollbackExecution(selectedId.value)
+    emit('refresh')
+  } catch (e: any) {
+    alert(e?.response?.data?.detail || 'Rollback failed')
+  }
+}
 
 const selectedId = ref<string | null>(null)
 

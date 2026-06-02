@@ -29,6 +29,10 @@
             <svg viewBox="0 0 16 16" fill="none" class="btn-icon"><path d="M4 3l9 5-9 5V3z" fill="currentColor"/></svg>
             Execute Plan
           </button>
+          <button v-if="hasActiveExecution" class="btn btn-secondary btn-abort" @click="cancelExecution">
+            <svg viewBox="0 0 16 16" fill="none" class="btn-icon"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M5 5l6 6M11 5l-6 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+            Abort execution
+          </button>
         </div>
       </div>
 
@@ -55,6 +59,7 @@
         :plan="plan"
         @done="onExecutionDone"
         @cancel="cancelExecution"
+        @rollback="rollbackExecution"
       />
 
       <!-- Tabs -->
@@ -135,6 +140,12 @@ const loadError = ref<string | null>(null)
 const activeTab = ref<'overview' | 'workloads' | 'stages' | 'topology' | 'executions'>('overview')
 const liveExecId = ref<string | null>(null)
 
+const hasActiveExecution = computed(() => {
+  if (liveExecId.value) return true
+  if (plan.value?.status === 'executing') return true
+  return executions.value.some((e) => ['pending', 'running', 'rolling_back'].includes(e.status))
+})
+
 const runOpen = ref(false)
 const runForm = ref({ is_dry_run: false, ts: '' })
 const running = ref(false)
@@ -168,9 +179,10 @@ async function loadExecutions() {
   try {
     const { data } = await drApi.listExecutions(plan.value.id)
     executions.value = data
-    // Auto-attach to active execution if any
-    const active = data.find((e) => e.status === 'pending' || e.status === 'running')
-    if (active) liveExecId.value = active.id
+    // Prefer an active execution; fall back to the most recent so the monitor
+    // (and live task log) stays visible even after the run terminates.
+    const active = data.find((e) => ['pending', 'running', 'rolling_back'].includes(e.status))
+    liveExecId.value = active?.id || data[0]?.id || null
   } catch { /* ignore */ }
 }
 
@@ -206,11 +218,41 @@ async function submitRun() {
   }
 }
 
+function _activeExecId(): string | null {
+  // Must be a truly active execution — terminal executions (completed,
+  // failed, cancelled, dry_run_complete, rolled_back) cannot be cancelled.
+  const active = executions.value.find(
+    (e) => e.status === 'pending' || e.status === 'running' || e.status === 'rolling_back',
+  )
+  return active?.id || null
+}
+
 async function cancelExecution() {
-  if (!liveExecId.value) return
+  if (!plan.value) return
+  const eid = _activeExecId()
   try {
-    await drApi.cancelExecution(liveExecId.value)
-  } catch { /* ignore */ }
+    if (eid) {
+      await drApi.cancelExecution(eid)
+    } else if (plan.value.status === 'executing') {
+      // Plan stuck without active execution — force-clear via plan-level endpoint
+      await drApi.forceAbortPlan(plan.value.id)
+    }
+    await loadExecutions()
+    await loadPlan()
+  } catch (e: any) {
+    alert(e?.response?.data?.detail || 'Abort failed')
+  }
+}
+
+async function rollbackExecution() {
+  const eid = _activeExecId() || liveExecId.value
+  if (!eid) return
+  try {
+    await drApi.rollbackExecution(eid)
+    await loadExecutions()
+  } catch (e: any) {
+    alert(e?.response?.data?.detail || 'Rollback failed')
+  }
 }
 
 async function onExecutionDone() {
@@ -276,6 +318,8 @@ watch(() => route.params.id, async (newId) => {
 .status-draft     { background:#f1f3f5; color:#6c757d; }
 .status-ready     { background:var(--color-success-bg); color:var(--color-success); }
 .status-executing { background:#eef2ff; color:#4f6ef5; }
+.btn-abort { background:#fef2f2 !important; color:#b91c1c !important; border-color:#fca5a5 !important; }
+.btn-abort:hover { background:#fee2e2 !important; }
 .status-completed { background:var(--color-success-bg); color:var(--color-success); }
 .status-failed    { background:var(--color-danger-bg);  color:var(--color-danger); }
 .mode-chip { padding:2px 8px; border-radius:10px; font-size:11px; background:var(--color-surface-2); color:var(--color-text-muted); border:1px solid var(--color-border); }

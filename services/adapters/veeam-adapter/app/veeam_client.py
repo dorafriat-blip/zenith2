@@ -101,6 +101,51 @@ class VeeamClient:
         resp.raise_for_status()
         return resp.json().get("data", [])
 
+    async def get_job_includes(self, job_id: str) -> list[dict]:
+        """Returns the list of source VMs included in a job (backup or replica).
+
+        Each entry typically has `name` (source VM name), `objectId`, `type`.
+        """
+        try:
+            await self._ensure_authed()
+            resp = await self._client.get(f"{self._api_v1}/jobs/{job_id}/includes")
+            if not resp.is_success:
+                return []
+            return resp.json().get("data", [])
+        except Exception:
+            return []
+
+    async def get_replica_sessions(self, job_id: str, limit: int = 50) -> list[dict]:
+        """Return ReplicaJob sessions for a given replica job, newest first.
+
+        Each successful session's endTime is the moment the replica restore
+        point was committed (real RPO time).
+        """
+        try:
+            await self._ensure_authed()
+            resp = await self._client.get(
+                f"{self._api_v1}/sessions",
+                params={"jobIdFilter": job_id, "limit": limit},
+            )
+            if not resp.is_success:
+                return []
+            data = resp.json().get("data", [])
+            # Keep only ReplicaJob sessions
+            return [s for s in data if (s.get("sessionType") or "") == "ReplicaJob"]
+        except Exception:
+            return []
+
+    async def get_replica_restore_points(self, replica_id: str) -> list[dict]:
+        """Return historical restore points for a specific replica."""
+        try:
+            await self._ensure_authed()
+            resp = await self._client.get(f"{self._api_v1}/replicas/{replica_id}/restorePoints", params={"limit": 200})
+            if not resp.is_success:
+                return []
+            return resp.json().get("data", [])
+        except Exception:
+            return []
+
     async def get_replicas(self) -> list[dict]:
         """Best-effort — list of replicated VMs. Tries multiple paths across VBR versions.
 
